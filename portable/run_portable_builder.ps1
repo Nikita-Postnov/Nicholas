@@ -2,87 +2,154 @@ param(
     [Parameter(Mandatory = $true)][string]$SourceDir
 )
 $ErrorActionPreference = 'Stop'
-$source = [System.IO.Path]::GetFullPath($SourceDir)
-$parent = Split-Path -Parent $source
-$grandparent = Split-Path -Parent $parent
-$candidates = @(
-    $source,
-    (Join-Path $source 'Launcher'),
-    $parent,
-    (Join-Path $parent 'Launcher'),
-    $grandparent,
-    (Join-Path $grandparent 'Launcher')
-) | Select-Object -Unique
 
-$root = $null
-foreach ($folder in $candidates) {
-    if ((Test-Path -LiteralPath (Join-Path $folder 'Nicholas.py') -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $folder 'Runtime') -PathType Container)) {
-        $root = $folder
-        break
-    }
-}
-if (-not $root) {
-    Write-Host 'Nicholas and Choice Runtime were not found together.' -ForegroundColor Yellow
-    Write-Host 'Checked folders:'
-    foreach ($folder in $candidates) { Write-Host ('  ' + $folder) }
-    $manual = Read-Host 'Enter the FULL path to the folder with Nicholas.py and Runtime (empty to cancel)'
-    $manual = $manual.Trim().Trim([char]34)
-    if ($manual -and (Test-Path -LiteralPath (Join-Path $manual 'Nicholas.py') -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $manual 'Runtime') -PathType Container)) {
-        $root = [System.IO.Path]::GetFullPath($manual)
-    } else {
-        Write-Host 'ERROR: No matching Nicholas.py and Runtime folder. Existing files were not changed.' -ForegroundColor Red
-        exit 1
-    }
-}
-$runtime = Join-Path $root 'Runtime'
-$pythonw = Join-Path $runtime 'pythonw.exe'
-$python = Join-Path $runtime 'python.exe'
-if (-not (Test-Path -LiteralPath $pythonw -PathType Leaf)) {
-    Write-Host ('ERROR: ' + $pythonw + ' was not found.') -ForegroundColor Red
-    Write-Host 'The existing Runtime has no local GUI Python; it cannot yet be packaged as a portable Python runtime.'
-    exit 1
-}
-$runner = $python
-if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
-    $runner = $pythonw
-    Write-Host 'Runtime contains pythonw.exe but no python.exe. Using pythonw.exe with a status report.'
-}
-$builder = Join-Path $source 'portable\build_portable.py'
-if (-not (Test-Path -LiteralPath $builder -PathType Leaf)) {
-    Write-Host ('ERROR: build_portable.py missing at ' + $builder) -ForegroundColor Red
-    exit 1
-}
-$destination = Join-Path $root 'Nicholas_Portable.zip'
-if (Test-Path -LiteralPath $destination) {
-    Write-Host ('ERROR: Existing archive: ' + $destination) -ForegroundColor Red
-    Write-Host 'Rename or move the existing archive before running again. No files were changed.'
-    exit 1
-}
-Write-Host ('Nicholas folder: ' + $root)
-Write-Host ('Python executable: ' + $runner)
-Write-Host ('Output: ' + $destination)
-$report = [System.IO.Path]::GetTempFileName()
 try {
-    $arguments = @(
-        ('"' + $builder + '"'), '--launcher-root', ('"' + $root + '"'),
-        '--out', ('"' + $destination + '"'), '--report-file', ('"' + $report + '"')
-    )
-    $process = Start-Process -FilePath $runner -ArgumentList $arguments -PassThru -Wait
-    if (Test-Path -LiteralPath $report) {
-        $message = [System.IO.File]::ReadAllText($report, [System.Text.Encoding]::UTF8)
-        if ($message) { Write-Host $message }
+    $source = [System.IO.Path]::GetFullPath($SourceDir)
+    $builder = Join-Path $source 'portable\build_portable.py'
+    if (-not (Test-Path -LiteralPath $builder -PathType Leaf)) {
+        throw "The portable builder was not found: $builder"
     }
-    if ($process.ExitCode -ne 0) {
-        Write-Host ('ERROR: Portable builder exited with code ' + $process.ExitCode) -ForegroundColor Red
+
+    # Search only a bounded neighborhood, not entire drives or user profiles.
+    $anchors = New-Object 'System.Collections.Generic.List[string]'
+    $current = $source
+    for ($level = 0; $level -lt 4; $level++) {
+        if (-not $current -or $anchors.Contains($current)) { break }
+        $anchors.Add($current)
+        $parent = Split-Path -Parent $current
+        if (-not $parent -or $parent -eq $current) { break }
+        $current = $parent
+    }
+
+    $visited = @{}
+    $queue = New-Object System.Collections.Queue
+    foreach ($anchor in $anchors) {
+        if (Test-Path -LiteralPath $anchor -PathType Container) {
+            $queue.Enqueue(@{ Path = $anchor; Depth = 0 })
+        }
+    }
+    $scripts = New-Object 'System.Collections.Generic.List[string]'
+    $runtimes = New-Object 'System.Collections.Generic.List[string]'
+    $skip = @('.git', '.venv', 'venv', '__pycache__', 'node_modules', 'Data', 'site-packages', '.idea', '.vs')
+    $checked = 0
+    while ($queue.Count -gt 0 -and $checked -lt 1200) {
+        $item = $queue.Dequeue()
+        $folder = $item.Path
+        if ($visited.ContainsKey($folder)) { continue }
+        $visited[$folder] = $true
+        $checked++
+
+        $scriptFile = Join-Path $folder 'Nicholas.py'
+        if ((Test-Path -LiteralPath $scriptFile -PathType Leaf) -and -not $scripts.Contains($scriptFile)) {
+            $scripts.Add($scriptFile)
+        }
+        $guiPython = Join-Path $folder 'pythonw.exe'
+        if ((Split-Path -Leaf $folder) -ieq 'Runtime' -and
+            (Test-Path -LiteralPath $guiPython -PathType Leaf) -and
+            -not $runtimes.Contains($folder)) {
+            $runtimes.Add($folder)
+        }
+        if ($item.Depth -ge 4 -or (Split-Path -Leaf $folder) -ieq 'Runtime') { continue }
+        foreach ($sub in @(Get-ChildItem -LiteralPath $folder -Directory -ErrorAction SilentlyContinue)) {
+            if ($skip -contains $sub.Name) { continue }
+            $queue.Enqueue(@{ Path = $sub.FullName; Depth = $item.Depth + 1 })
+        }
+    }
+
+    $nicholas = $null
+    $runtime = $null
+    foreach ($found in $runtimes) {
+        $installed = Join-Path (Split-Path -Parent $found) 'Nicholas.py'
+        if (Test-Path -LiteralPath $installed -PathType Leaf) {
+            $runtime = $found
+            $nicholas = $installed
+            break
+        }
+    }
+    if (-not $runtime -and $runtimes.Count -gt 0) { $runtime = $runtimes[0] }
+    if (-not $nicholas) {
+        $downloadSource = Join-Path $source 'Nicholas.py'
+        if (Test-Path -LiteralPath $downloadSource -PathType Leaf) {
+            $nicholas = $downloadSource
+        } elseif ($scripts.Count -gt 0) {
+            $nicholas = $scripts[0]
+        }
+    }
+
+    if (-not $runtime) {
+        Write-Host 'Runtime with pythonw.exe was not found near the downloaded files.' -ForegroundColor Yellow
+        Write-Host ('Checked ' + $checked + ' nearby folders. The downloaded Nicholas repository does NOT include a Python Runtime.')
+        $manual = Read-Host 'Enter the path to your EXISTING Runtime folder (or its parent), empty to cancel'
+        $manual = $manual.Trim().Trim([char]34)
+        if ($manual) {
+            $manual = [System.IO.Path]::GetFullPath($manual)
+            if ((Split-Path -Leaf $manual) -ieq 'Runtime') {
+                $runtime = $manual
+            } else {
+                $runtime = Join-Path $manual 'Runtime'
+            }
+        }
+    }
+    if (-not $runtime -or -not (Test-Path -LiteralPath (Join-Path $runtime 'pythonw.exe') -PathType Leaf)) {
+        Write-Host 'Cannot package Nicholas: no complete Windows Runtime has been located.' -ForegroundColor Red
+        Write-Host 'To locate it on your PC, search for pythonw.exe in the Runtime folder of your working Choice installation.'
         exit 1
     }
-    if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) {
-        Write-Host 'ERROR: Builder finished but archive was not created.' -ForegroundColor Red
+
+    if (-not $nicholas) {
+        Write-Host 'Nicholas.py was not found near the downloaded repository.' -ForegroundColor Yellow
+        $manual = Read-Host 'Enter the full path to Nicholas.py (or the folder containing it), empty to cancel'
+        $manual = $manual.Trim().Trim([char]34)
+        if ($manual) {
+            $manual = [System.IO.Path]::GetFullPath($manual)
+            $nicholas = if ((Split-Path -Leaf $manual) -ieq 'Nicholas.py') { $manual } else { Join-Path $manual 'Nicholas.py' }
+        }
+    }
+    if (-not $nicholas -or -not (Test-Path -LiteralPath $nicholas -PathType Leaf)) {
+        Write-Host 'Cannot package Nicholas: Nicholas.py not found.' -ForegroundColor Red
         exit 1
     }
-    Write-Host 'Portable archive created successfully.' -ForegroundColor Green
-} finally {
-    Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+
+    $python = Join-Path $runtime 'python.exe'
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        $python = Join-Path $runtime 'pythonw.exe'
+    }
+    $root = Split-Path -Parent $runtime
+    $destination = Join-Path $root 'Nicholas_Portable.zip'
+    if (Test-Path -LiteralPath $destination) {
+        Write-Host ('Archive already exists, will not overwrite: ' + $destination) -ForegroundColor Red
+        exit 1
+    }
+
+    Write-Host ('Nicholas.py: ' + $nicholas) -ForegroundColor Cyan
+    Write-Host ('Runtime: ' + $runtime) -ForegroundColor Cyan
+    Write-Host ('Python: ' + $python)
+    Write-Host ('Archive: ' + $destination)
+    $report = [System.IO.Path]::GetTempFileName()
+    try {
+        $arguments = @(
+            ('"' + $builder + '"'), '--launcher-root', ('"' + $root + '"'),
+            '--nicholas', ('"' + $nicholas + '"'),
+            '--out', ('"' + $destination + '"'), '--report-file', ('"' + $report + '"')
+        )
+        $process = Start-Process -FilePath $python -ArgumentList $arguments -PassThru -Wait
+        if (Test-Path -LiteralPath $report) {
+            $message = [System.IO.File]::ReadAllText($report, [System.Text.Encoding]::UTF8)
+            if ($message) { Write-Host $message }
+        }
+        if ($process.ExitCode -ne 0) {
+            Write-Host ('ERROR: Portable builder exited with code ' + $process.ExitCode) -ForegroundColor Red
+            exit 1
+        }
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) {
+            Write-Host 'ERROR: Builder exited successfully but archive is absent.' -ForegroundColor Red
+            exit 1
+        }
+        Write-Host 'Nicholas portable archive created successfully.' -ForegroundColor Green
+    } finally {
+        Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+    }
+} catch {
+    Write-Host ('Portable builder ERROR: ' + $_.Exception.Message) -ForegroundColor Red
+    exit 1
 }
