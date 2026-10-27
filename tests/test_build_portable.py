@@ -164,6 +164,17 @@ class PortableBuilderTests(unittest.TestCase):
             self.assertEqual(portable.main(["--launcher-root", str(self.root), "--out", str(archive), "--report-file", str(report)]), 1)
         self.assertIn("Refusing to overwrite", report.read_text(encoding="utf-8"))
 
+    def test_preflight_inline_python_compiles(self):
+        import ast
+        from pathlib import Path
+        tree = ast.parse(Path(portable.__file__).read_text(encoding="utf-8"))
+        fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "verify_runtime")
+        assignment = next(node for node in ast.walk(fn) if isinstance(node, ast.Assign)
+                          and any(isinstance(t, ast.Name) and t.id == "check" for t in node.targets))
+        inline_code = ast.literal_eval(assignment.value)
+        compile(inline_code, "<portable-preflight>", "exec")
+        self.assertIn("FAILED\\n", inline_code)
+
     def test_private_suffixes_rejected(self):
         for name in ("npcore_link.json", "backup.P12", "database.DB", ".env", ".env.local", "session.sqlite3", "sqlite.db-wal"):
             self.assertTrue(portable._is_forbidden(name), name)
