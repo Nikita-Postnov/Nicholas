@@ -1,0 +1,16 @@
+Data/
+data/
+Runtime/
+__pycache__/
+*.pyc
+*.log
+*.db
+*.sqlite3
+*.zip
+.env
+.env.*
+*.p12
+*.pem
+*.key
+venv/
+.venv/
