@@ -109,7 +109,12 @@ class PortableBuilderTests(unittest.TestCase):
 
     def test_preflight_python_invocation(self):
         fake = type("Proc", (), {"returncode": 0, "stdout": "OK", "stderr": ""})()
-        with patch.object(portable.subprocess, "run", return_value=fake) as run:
+
+        def verify(args, **kwargs):
+            Path(args[-1]).write_text("OK: PySide6 verified", encoding="utf-8")
+            return fake
+
+        with patch.object(portable.subprocess, "run", side_effect=verify) as run:
             portable.verify_runtime(self.runtime)
         args = run.call_args.args[0]
         self.assertEqual(args[1], "-I")
@@ -122,6 +127,42 @@ class PortableBuilderTests(unittest.TestCase):
         with patch.object(portable.subprocess, "run", return_value=fake):
             with self.assertRaisesRegex(ValueError, "missing PySide6"):
                 portable.verify_runtime(self.runtime)
+
+    def test_pythonw_only_runtime_is_accepted(self):
+        (self.runtime / "python.exe").unlink()
+        path, _ = portable.build(self.root, self.root / "Nicholas.py", self.base / "bundle.zip", preflight=False)
+        with zipfile.ZipFile(path) as zf:
+            self.assertIn("Nicholas_Portable/Runtime/pythonw.exe", zf.namelist())
+            self.assertNotIn("Nicholas_Portable/Runtime/python.exe", zf.namelist())
+
+    def test_pythonw_only_preflight_uses_file_report(self):
+        (self.runtime / "python.exe").unlink()
+        fake = type("Proc", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        def write_report(args, **kwargs):
+            Path(args[-1]).write_text("OK: Python and PySide6 live inside Runtime", encoding="utf-8")
+            return fake
+
+        with patch.object(portable.subprocess, "run", side_effect=write_report) as run:
+            portable.verify_runtime(self.runtime)
+        self.assertEqual(Path(run.call_args.args[0][0]), self.runtime / "pythonw.exe")
+
+    def test_preflight_requires_report_even_with_zero_exit_code(self):
+        fake = type("Proc", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        with patch.object(portable.subprocess, "run", return_value=fake):
+            with self.assertRaisesRegex(ValueError, "No verification output"):
+                portable.verify_runtime(self.runtime)
+
+    def test_report_file_success_and_failure(self):
+        report = self.base / "build_result.txt"
+        archive = self.base / "bundle.zip"
+        with patch.object(portable.sys, "platform", "win32"), patch.object(portable, "verify_runtime"):
+            self.assertEqual(portable.main(["--launcher-root", str(self.root), "--out", str(archive), "--report-file", str(report)]), 0)
+        self.assertTrue(archive.is_file())
+        self.assertIn("Created:", report.read_text(encoding="utf-8"))
+        with patch.object(portable.sys, "platform", "win32"), patch.object(portable, "verify_runtime"):
+            self.assertEqual(portable.main(["--launcher-root", str(self.root), "--out", str(archive), "--report-file", str(report)]), 1)
+        self.assertIn("Refusing to overwrite", report.read_text(encoding="utf-8"))
 
     def test_private_suffixes_rejected(self):
         for name in ("npcore_link.json", "backup.P12", "database.DB", ".env", ".env.local", "session.sqlite3", "sqlite.db-wal"):
