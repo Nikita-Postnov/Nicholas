@@ -103,9 +103,8 @@ def validate_layout(launcher_root: Path, nicholas: Path) -> tuple[Path, Path]:
     runtime = root / "Runtime"
     if not runtime.is_dir():
         raise ValueError(f"No Runtime folder in {root}")
-    for name in ("python.exe", "pythonw.exe"):
-        if not (runtime / name).is_file():
-            raise ValueError(f"{runtime / name} missing; not an offline portable runtime")
+    if not (runtime / "pythonw.exe").is_file():
+        raise ValueError(f"Missing {runtime / 'pythonw.exe'}; Windows GUI Python is required")
     _assert_no_links(runtime)
     if not nicholas.is_file() or nicholas.is_symlink():
         raise ValueError("Nicholas.py not found or is a symbolic link")
@@ -114,28 +113,44 @@ def validate_layout(launcher_root: Path, nicholas: Path) -> tuple[Path, Path]:
 
 
 def verify_runtime(runtime: Path, *, timeout: int = 35) -> None:
-    """Reject accidental dependencies on the source machine's global Python."""
-    script = '''import os,sys,pathlib
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QApplication
-import PySide6
-root=pathlib.Path(sys.argv[1]).resolve()
-package=pathlib.Path(PySide6.__file__).resolve()
-base=pathlib.Path(sys.base_prefix).resolve()
-assert package.is_relative_to(root), 'PySide6 imported from outside Runtime: '+str(package)
-assert base.is_relative_to(root), 'Python base installation outside Runtime: '+str(base)
-assert (package.parent/'plugins'/'platforms'/'qwindows.dll').is_file(), 'Missing Qt Windows platform plugin'
-print('OK: Python and PySide6 live inside Runtime')
+    """Require Python and Qt libraries wholly in the packaged Runtime.
+
+    A Choice installation can contain pythonw.exe without python.exe. Its
+    verification must write to a temp file because GUI Python has no console.
+    """
+    check = '''import pathlib,sys,traceback
+status=pathlib.Path(sys.argv[2])
+try:
+    import PySide6
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
+    root=pathlib.Path(sys.argv[1]).resolve()
+    package=pathlib.Path(PySide6.__file__).resolve()
+    base=pathlib.Path(sys.base_prefix).resolve()
+    assert package.is_relative_to(root), 'PySide6 imported from outside Runtime: '+str(package)
+    assert base.is_relative_to(root), 'Python base installation outside Runtime: '+str(base)
+    assert (package.parent/'plugins'/'platforms'/'qwindows.dll').is_file(), 'Missing Qt Windows platform plugin'
+except BaseException:
+    status.write_text('FAILED\n'+traceback.format_exc(), encoding='utf-8')
+    raise
+else:
+    status.write_text('OK: Python and PySide6 live inside Runtime', encoding='utf-8')
 '''
-    result = subprocess.run(
-        [str(runtime / "python.exe"), "-I", "-c", script, str(runtime)],
-        capture_output=True, text=True, timeout=timeout, cwd=runtime,
-        env={k: v for k, v in os.environ.items() if k.upper() not in {
-            "PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"}},
-        check=False,
-    )
-    if result.returncode:
-        raise ValueError("Runtime is not self-contained:\n" + (result.stdout + result.stderr)[-3000:])
+    exe = runtime / "python.exe"
+    if not exe.is_file():
+        exe = runtime / "pythonw.exe"
+    with tempfile.TemporaryDirectory(prefix="nicholas_verify_") as temp:
+        marker = Path(temp) / "result.txt"
+        result = subprocess.run(
+            [str(exe), "-I", "-c", check, str(runtime), str(marker)],
+            capture_output=True, text=True, timeout=timeout, cwd=runtime,
+            env={k: v for k, v in os.environ.items() if k.upper() not in {
+                "PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"}},
+            check=False,
+        )
+        report = marker.read_text(encoding="utf-8") if marker.is_file() else "No verification output; runtime may be broken"
+        if result.returncode or not report.startswith("OK:"):
+            raise ValueError("Runtime is not self-contained:\n" + (report + "\n" + result.stdout + result.stderr)[-4000:])
 
 
 def _hash(file: Path) -> str:
@@ -192,6 +207,7 @@ def main(argv=None) -> int:
     parser.add_argument("--launcher-root", type=Path, required=True, help="Path to existing Launcher folder containing Runtime")
     parser.add_argument("--nicholas", type=Path, default=None, help="Nicholas.py; defaults to Launcher/Nicholas.py")
     parser.add_argument("--out", type=Path, default=None, help="Destination ZIP, default: next to Launcher")
+    parser.add_argument("--report-file", type=Path, default=None, help="Write human-readable results for GUI Python launchers")
     args = parser.parse_args(argv)
     root = args.launcher_root
     source = args.nicholas or root / "Nicholas.py"
@@ -199,8 +215,16 @@ def main(argv=None) -> int:
     try:
         location, digest = build(root, source, out)
     except (OSError, ValueError, SyntaxError, subprocess.TimeoutExpired) as exc:
-        parser.exit(1, f"Unable to make a portable package: {exc}\n")
-    print(f"Created: {location}\nNicholas.py SHA256: {digest}\nOnly program files; NPCore pairing must be repeated on a new PC")
+        message = f"Portable build failed: {exc}"
+        if args.report_file:
+            args.report_file.write_text(message, encoding="utf-8")
+        print(message, file=sys.stderr)
+        return 1
+    message = (f"Created: {location}\nNicholas.py SHA256: {digest}\n"
+               "Only program files; NPCore pairing must be repeated on a new PC")
+    if args.report_file:
+        args.report_file.write_text(message, encoding="utf-8")
+    print(message)
     return 0
 
 
