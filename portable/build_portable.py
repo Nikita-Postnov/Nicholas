@@ -131,7 +131,7 @@ try:
     assert base.is_relative_to(root), 'Python base installation outside Runtime: '+str(base)
     assert (package.parent/'plugins'/'platforms'/'qwindows.dll').is_file(), 'Missing Qt Windows platform plugin'
 except BaseException:
-    status.write_text('FAILED\n'+traceback.format_exc(), encoding='utf-8')
+    status.write_text('FAILED\\n'+traceback.format_exc(), encoding='utf-8')
     raise
 else:
     status.write_text('OK: Python and PySide6 live inside Runtime', encoding='utf-8')
