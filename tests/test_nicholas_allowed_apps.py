@@ -83,6 +83,7 @@ class AllowedApplicationTests(unittest.TestCase):
             {"name": "Parameters", "path": 'C:\\Tools\\app.exe --admin'},
             {"name": "Pipe", "path": "C:\\Tools\\test|evil.exe"},
             {"name": "Shell", "path": "C:\\Windows\\System32\\cmd.exe /c del"},
+            {"name": "Shell direct", "path": "C:\\Windows\\System32\\cmd.exe"},
             {"name": "Bad alias !", "path": "C:\\Tools\\legit.exe"},
         ]
         self.assertEqual(normalize(invalid), [])
