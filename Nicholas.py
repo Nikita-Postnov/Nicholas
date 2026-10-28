@@ -10329,7 +10329,7 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
         #НП: UNC, относительные пути, device paths и аргументы запуска запрещены.
         if (not 5 <= len(path) <= 320 or path.startswith(("\\\\", "//")) or
                 not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.exe", path, re.IGNORECASE) or
-                ".." in ntpath.normpath(path).split("\\") or
+                any(part in ("", ".", "..") for part in path[3:].split("\\")) or
                 not ntpath.isabs(path) or
                 ntpath.basename(path).casefold() in dangerous):
             continue
@@ -11246,6 +11246,9 @@ class NicholasApp(QObject):
         program = allowed_program_for_phrase(phrase, self.state.get("allowed_programs", []))
         if program is None:
             return None
+        if getattr(dialog, "_voice_running", False):
+            dialog.microphone.stop(cancel=True)
+            dialog._voice_running = False
         path = Path(program["path"])
         label = program["name"]
         approved = russian_question(
@@ -11268,6 +11271,9 @@ class NicholasApp(QObject):
         dialog.status.setText(message)
         dialog.transcript.appendPlainText("\nНиколас: " + message)
         dialog.edit.clear()
+        resume = getattr(dialog, "_resume_voice", None)
+        if callable(resume):
+            resume()
         return message
 
 
