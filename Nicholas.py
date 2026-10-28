@@ -10325,7 +10325,7 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
             continue
         #НП: UNC, относительные пути, device paths и аргументы запуска запрещены.
         if (not 5 <= len(path) <= 320 or path.startswith(("\\\\", "//")) or
-                not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|\r\n\x00]+\.exe", path, re.IGNORECASE) or
+                not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.exe", path, re.IGNORECASE) or
                 ".." in ntpath.normpath(path).split("\\") or
                 not ntpath.isabs(path)):
             continue
@@ -10342,7 +10342,7 @@ def allowed_program_for_phrase(text, entries):
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;?]+", " ", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:открой|запусти|переключись на)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:открой|запусти)\s+(.+)", phrase)
     if not match:
         return None
     target = match.group(1).strip()
