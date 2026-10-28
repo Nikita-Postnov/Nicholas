@@ -65,7 +65,8 @@ from dataclasses import dataclass, replace as dc_replace
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+    from PySide6.QtCore import (QAbstractNativeEventFilter, QLibraryInfo, QLocale, QObject,
+                            QPoint, QPointF, QRectF, Qt, QTimer, QTranslator, Signal)
     from PySide6.QtGui import (QActionGroup, QColor, QCursor, QFont, QFontMetricsF,
                                QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
                                QPolygonF, QTransform)
@@ -165,6 +166,65 @@ def fetch_nicholas_update_via_npcore() -> bytes:
     except (ValueError, KeyError, UnicodeError, TypeError, SyntaxError) as exc:
         raise RuntimeError("Сервер вернул некорректный Nicholas.py: " + str(exc)) from exc
 
+
+
+def russian_question(parent, title: str, message: str,
+                     buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                     default=QMessageBox.StandardButton.No):
+    dialog = QMessageBox(parent)
+    dialog.setIcon(QMessageBox.Icon.Question)
+    dialog.setWindowTitle(title)
+    dialog.setText(message)
+    dialog.setStandardButtons(buttons)
+    dialog.setDefaultButton(default)
+    if buttons & QMessageBox.StandardButton.No:
+        dialog.setEscapeButton(QMessageBox.StandardButton.No)
+        dialog.button(QMessageBox.StandardButton.No).setText("Нет")
+    if buttons & QMessageBox.StandardButton.Yes:
+        dialog.button(QMessageBox.StandardButton.Yes).setText("Да")
+    return dialog.exec()
+
+
+def russian_notice(parent, title: str, message: str, icon):
+    dialog = QMessageBox(parent)
+    dialog.setIcon(icon)
+    dialog.setWindowTitle(title)
+    dialog.setText(message)
+    dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+    dialog.button(QMessageBox.StandardButton.Ok).setText("ОК")
+    return dialog.exec()
+
+
+def russian_information(parent, title: str, message: str):
+    return russian_notice(parent, title, message, QMessageBox.Icon.Information)
+
+
+def russian_warning(parent, title: str, message: str):
+    return russian_notice(parent, title, message, QMessageBox.Icon.Warning)
+
+
+def russian_critical(parent, title: str, message: str):
+    return russian_notice(parent, title, message, QMessageBox.Icon.Critical)
+
+
+def russian_text_input(parent, title: str, label: str, *, text: str = ""):
+    dialog = QInputDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setLabelText(label)
+    dialog.setInputMode(QInputDialog.InputMode.TextInput)
+    dialog.setTextValue(text)
+    dialog.setOkButtonText("ОК")
+    dialog.setCancelButtonText("Отмена")
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
+    return dialog.textValue(), accepted
+
+
+def enable_russian_qt_ui(app):
+    QLocale.setDefault(QLocale("ru_RU"))
+    translator = QTranslator(app)
+    if translator.load("qtbase_ru", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+        app._nicholas_russian_translator = translator
 
 
 def ask_russian_confirmation(parent, title: str, message: str) -> bool:
@@ -8571,7 +8631,7 @@ class NicholasWakeListener(QObject):
         if error:
             self.failed = True
             self.set_status("Ошибка установки модели")
-            QMessageBox.warning(None, "Николас · активация по имени",
+            russian_warning(None, "Николас · активация по имени",
                                 "Не удалось завершить установку локальной модели.\n"
                                 "Николас и NPCore продолжают работать как обычно.\n\n"
                                 + str(error)[:2400] + "\n\n"
@@ -8580,7 +8640,7 @@ class NicholasWakeListener(QObject):
             self._reset_failures()
             self.set_status("Модель установлена")
             self.resume()
-            QMessageBox.information(None, "Николас · активация по имени",
+            russian_information(None, "Николас · активация по имени",
                                     "Локальное распознавание готово. Можно сказать «Николас, ...».")
 
 
@@ -9157,7 +9217,7 @@ class NPCoreChatDialog(QDialog):
         if due:
             question += "\nКогда: " + due
         question += "\n\nОперацию можно подтвердить только один раз."
-        approved = QMessageBox.question(self, "Удаление записи NPCore", question,
+        approved = russian_question(self, "Удаление записи NPCore", question,
                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                   QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
         if not approved:
@@ -9203,7 +9263,7 @@ class NPCoreChatDialog(QDialog):
             return
         question = title + ":\n\n" + value[:500] + "\n\nВыполнить?"
         self._voice_action = True
-        confirmed = QMessageBox.question(self, "Подтверждение голосовой команды", question,
+        confirmed = russian_question(self, "Подтверждение голосовой команды", question,
                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                          QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
         self._voice_action = False
@@ -9308,7 +9368,7 @@ class NPCoreChatDialog(QDialog):
                             f"{extra}\n\nВыполнить?")
             if question is not None:
                 title, message = question
-                approved = QMessageBox.question(
+                approved = russian_question(
                     self, title, message,
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
@@ -9450,7 +9510,7 @@ class NPCoreChatDialog(QDialog):
                     and type(due) is int and due > int(time.time()) + 60
                     and isinstance(desc, str) and 0 < len(desc.strip()) <= 300):
                 when = dt.datetime.fromtimestamp(due, dt.timezone(dt.timedelta(hours=3)))
-                approval = QMessageBox.question(
+                approval = russian_question(
                     self, "Создать напоминание NPCore",
                     f"Задача №{rid}: {desc}\n"
                     f"Напомнить: {when.strftime('%d.%m.%Y %H:%M')} МСК\n\n"
@@ -9563,7 +9623,7 @@ class NPCoreTasksDialog(QDialog):
         self.status.setText(message)
 
     def create(self):
-        text, ok = QInputDialog.getText(self, "Новая задача NPCore", "Название задачи:")
+        text, ok = russian_text_input(self, "Новая задача NPCore", "Название задачи:")
         if ok and text.strip():
             self.status.setText("Создаю задачу…")
             self.app.companion.create(text.strip())
@@ -9868,7 +9928,7 @@ class WorkstationHandoverDialog(QDialog):
         if not self.app.state.get("wake_by_name", True):
             self.refresh_status()
             return
-        answer = QMessageBox.question(
+        answer = russian_question(
             self, "Отключение голосовой активации",
             "Отключить фоновое распознавание обращения «Николас» на этом ПК?\n"
             "Модель останется на диске для ручной проверки перед сдачей.",
@@ -9885,7 +9945,7 @@ class WorkstationHandoverDialog(QDialog):
             return
         folder = Path(item.data(Qt.ItemDataRole.UserRole))
         if not folder.is_dir():
-            QMessageBox.information(self, "Подготовка ПК к сдаче",
+            russian_information(self, "Подготовка ПК к сдаче",
                                     "Папка не найдена: " + str(folder))
             return
         try:
@@ -9893,7 +9953,7 @@ class WorkstationHandoverDialog(QDialog):
                 raise OSError("Открытие папок поддерживается только в Windows")
             os.startfile(str(folder))
         except OSError as exc:
-            QMessageBox.warning(self, "Подготовка ПК к сдаче",
+            russian_warning(self, "Подготовка ПК к сдаче",
                                 "Не удалось открыть папку: " + str(exc))
 
     def open_accounts(self):
@@ -9902,14 +9962,14 @@ class WorkstationHandoverDialog(QDialog):
                 raise OSError("Этот раздел доступен только в Windows")
             os.startfile("ms-settings:emailandaccounts")
         except OSError as exc:
-            QMessageBox.warning(self, "Подготовка ПК к сдаче",
+            russian_warning(self, "Подготовка ПК к сдаче",
                                 "Не удалось открыть настройки: " + str(exc))
 
     def disconnect_npcore(self):
         if not self.app.rem.connected:
             self.refresh_status()
             return
-        answer = QMessageBox.question(
+        answer = russian_question(
             self, "Отключить NPCore",
             "Отключить личный NPCore от этого ПК?\n\n"
             "Локальная привязка будет удалена. Отзыв токена на сервере "
@@ -9920,7 +9980,7 @@ class WorkstationHandoverDialog(QDialog):
             return
         self.app.rem.disconnect()
         self.refresh_status()
-        QMessageBox.information(
+        russian_information(
             self, "NPCore", "Локальная привязка удалена. Проверь отзыв доступа "
             "к устройству в NPCore, особенно если интернета сейчас нет.")
 
@@ -9929,7 +9989,7 @@ class WorkstationHandoverDialog(QDialog):
             {label: cb.isChecked() for label, cb in self.checks.items()},
             connected=self.app.rem.connected)
         QGuiApplication.clipboard().setText(result)
-        QMessageBox.information(self, "Подготовка ПК к сдаче",
+        russian_information(self, "Подготовка ПК к сдаче",
                                 "Чек-лист скопирован в буфер обмена.")
 
 
@@ -9994,7 +10054,7 @@ class NicholasApp(QObject):
             return
         self.state["wake_setup_prompted"] = True
         save_state(self.state)
-        answer = QMessageBox.question(
+        answer = russian_question(
             None, "Николас · активация по имени",
             "Активация по имени включена по умолчанию.\n\n"
             "Для локального распознавания русского слова «Николас» потребуется "
@@ -10021,11 +10081,11 @@ class NicholasApp(QObject):
         if self.wake.installing:
             return
         if wake_assets_present():
-            QMessageBox.information(None, "Николас", "Локальная модель Vosk уже установлена.")
+            russian_information(None, "Николас", "Локальная модель Vosk уже установлена.")
             self.wake._reset_failures()
             self.wake.resume()
             return
-        answer = QMessageBox.question(None, "Николас · голос",
+        answer = russian_question(None, "Николас · голос",
             "Установить локальную русскую модель (~45 МБ) и Vosk без прав администратора? "
             "Распознавание до обращения по имени работает на этом компьютере.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -10364,7 +10424,7 @@ class NicholasApp(QObject):
         if self._github_update_busy:
             return
         if getattr(sys, "frozen", False) or SCRIPT_PATH.name.casefold() != "nicholas.py":
-            QMessageBox.warning(None, "Обновление Николаса",
+            russian_warning(None, "Обновление Николаса",
                                 "Автообновление доступно для Nicholas.py, запущенного через Python/Choice.")
             return
         self._github_update_busy = True
@@ -10382,14 +10442,14 @@ class NicholasApp(QObject):
     def _github_update_finished(self, content: bytes | None, error: str) -> None:
         self._github_update_busy = False
         if error:
-            QMessageBox.warning(None, "Обновление Николаса", error)
+            russian_warning(None, "Обновление Николаса", error)
             return
         if content is None:
-            QMessageBox.warning(None, "Обновление Николаса", "Не удалось получить Nicholas.py.")
+            russian_warning(None, "Обновление Николаса", "Не удалось получить Nicholas.py.")
             return
         try:
             if hashlib.sha256(SCRIPT_PATH.read_bytes()).digest() == hashlib.sha256(content).digest():
-                QMessageBox.information(None, "Обновление Николаса", "Уже установлена актуальная версия из main.")
+                russian_information(None, "Обновление Николаса", "Уже установлена актуальная версия из main.")
                 return
             if not ask_russian_confirmation(
                 None, "Обновление Николаса",
@@ -10426,7 +10486,7 @@ class NicholasApp(QObject):
                 raise
             self.quit()
         except Exception as exc:
-            QMessageBox.critical(None, "Обновление Николаса",
+            russian_critical(None, "Обновление Николаса",
                                  "Не удалось подготовить обновление: " + str(exc))
 
     def _set(self, key: str, value) -> None:
@@ -10596,7 +10656,7 @@ class NicholasApp(QObject):
         self.weather.poll()
 
     def ask_weather_city(self) -> None:
-        city, ok = QInputDialog.getText(None, "Николас · погода", "Город (без адреса):",
+        city, ok = russian_text_input(None, "Николас · погода", "Город (без адреса):",
                                          text=self.state.get("weather_city", ""))
         if not ok:
             return
@@ -10609,7 +10669,7 @@ class NicholasApp(QObject):
     def ask_birthday(self) -> None:
         cur = self.state.get("birthday") or ""
         shown = f"{cur[3:5]}.{cur[0:2]}" if len(cur) == 5 else ""
-        text, ok = QInputDialog.getText(None, "Николас", "Когда у тебя день рождения? (ДД.ММ)", text=shown)
+        text, ok = russian_text_input(None, "Николас", "Когда у тебя день рождения? (ДД.ММ)", text=shown)
         if not ok:
             return
         text = text.strip()
@@ -10646,7 +10706,7 @@ class NicholasApp(QObject):
             self.pet.say("calm_off", force=True)
 
     def show_windows_commands(self) -> None:
-        QMessageBox.information(None, "Николас · управление Windows",
+        russian_information(None, "Николас · управление Windows",
             "Скажи «Николас, ...» или напиши в разговоре:\n\n"
             "• Выключи ПК / Выключи компьютер / Перезапусти ПК\n"
             "• Заблокируй экран / Переведи компьютер в спящий режим\n"
@@ -10687,7 +10747,7 @@ class NicholasApp(QObject):
     def ask_pair(self) -> None:
         clip = QGuiApplication.clipboard().text() if QGuiApplication.clipboard() else ""
         pre = clip.strip() if '"code"' in clip and '"server"' in clip else ""
-        text, ok = QInputDialog.getText(
+        text, ok = russian_text_input(
             None, "Николас · напоминания",
             "Mini App → Напоминания → «Николас на компьютере» → Получить код → Копировать подключение.\n"
             "Вставь сюда то, что скопировалось:", text=pre)
@@ -10791,6 +10851,7 @@ def main() -> int:
                         format="%(asctime)s %(levelname)s %(message)s")
     launcher = launcher_from_args(sys.argv[1:]) or find_launcher_ancestor()
     app = QApplication(sys.argv)
+    enable_russian_qt_ui(app)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
     if activate_existing_instance(launcher):
