@@ -8707,8 +8707,13 @@ class NicholasWakeListener(QObject):
                         action = parse_windows_pc_command(alias.group(2).strip())
                         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
                             phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
-                heard_name = contains_nicholas_wake(phrase)
                 now = time.monotonic()
+                exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
+                if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать") and now < self.followup_deadline:
+                    self.followup_deadline = 0.0
+                    self.healthy.emit()
+                    continue
+                heard_name = contains_nicholas_wake(phrase)
                 followup = bool(phrase and not heard_name and now < self.followup_deadline)
                 self.observed.emit(heard_name)
                 if heard_name or followup:
