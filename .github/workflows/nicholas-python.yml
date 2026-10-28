@@ -1,0 +1,25 @@
+name: Nicholas Python checks
+
+on:
+  push:
+    branches:
+      - main
+      - fix/tasks-dialog-close-button-20261028
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Nicholas.py
+        run: python -m py_compile Nicholas.py
+      - name: Test chat, tasks and GitHub updater
+        run: python -m unittest discover -s tests -p "test_nicholas_*.py" -v
