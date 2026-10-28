@@ -10310,6 +10310,9 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
         return []
     result = []
     seen = set()
+    dangerous = frozenset(("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe",
+                           "cscript.exe", "mshta.exe", "rundll32.exe",
+                           "regsvr32.exe", "msiexec.exe"))
     for item in entries[:60]:
         if not isinstance(item, dict):
             continue
@@ -10327,7 +10330,8 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
         if (not 5 <= len(path) <= 320 or path.startswith(("\\\\", "//")) or
                 not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.exe", path, re.IGNORECASE) or
                 ".." in ntpath.normpath(path).split("\\") or
-                not ntpath.isabs(path)):
+                not ntpath.isabs(path) or
+                ntpath.basename(path).casefold() in dangerous):
             continue
         seen.add(folded)
         result.append({"name": alias, "path": ntpath.normpath(path)})
