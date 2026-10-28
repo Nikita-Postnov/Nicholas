@@ -8264,6 +8264,12 @@ def _nicholas_record_microphone(stop: threading.Event) -> bytes:
 NICHOLAS_VOICE_DIR = SCRIPT_PATH.parent / "NicholasVoice"
 NICHOLAS_VOSK_MODEL = "vosk-model-small-ru-0.22"
 NICHOLAS_VOSK_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+NICHOLAS_VOSK_MIRRORS = (
+    ("Alpha Cephei", NICHOLAS_VOSK_URL),
+    ("Hugging Face / Rhasspy",
+     "https://huggingface.co/rhasspy/vosk-models/resolve/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru/vosk-model-small-ru-0.22.zip"),
+)
+NICHOLAS_VOSK_SHA256 = "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4"
 
 
 def contains_nicholas_wake(phrase: str) -> bool:
@@ -8282,6 +8288,41 @@ def wake_assets_present() -> bool:
     root = NICHOLAS_VOICE_DIR
     return ((root / "vendor" / "vosk" / "__init__.py").is_file()
             and (root / NICHOLAS_VOSK_MODEL / "am" / "final.mdl").is_file())
+
+
+def download_nicholas_wake_model(archive: Path) -> str:
+    """Два проверенных источника; повторные попытки и контроль SHA-256 архива."""
+    failures = []
+    archive = Path(archive)
+    for source, url in NICHOLAS_VOSK_MIRRORS:
+        for attempt in range(2):
+            digest = hashlib.sha256()
+            total = 0
+            try:
+                request = urllib.request.Request(
+                    url, headers={"User-Agent": "Nicholas-Voice/1.1", "Accept": "application/zip"})
+                with urllib.request.urlopen(request, timeout=40) as reply, archive.open("wb") as output:
+                    while True:
+                        block = reply.read(1024 * 1024)
+                        if not block:
+                            break
+                        total += len(block)
+                        if total > 100 * 1024 * 1024:
+                            raise ValueError("Загружаемый архив превышает 100 МБ")
+                        output.write(block)
+                        digest.update(block)
+                if digest.hexdigest() != NICHOLAS_VOSK_SHA256:
+                    raise ValueError("Контрольная сумма модели не совпала")
+                return source
+            except (OSError, ValueError, EOFError) as exc:
+                archive.unlink(missing_ok=True)
+                failures.append(f"{source} (попытка {attempt + 1}): {type(exc).__name__}: {exc}")
+                if attempt == 0:
+                    time.sleep(1)
+    raise RuntimeError(
+        "Не удалось скачать русскую модель распознавания ни из одного источника. "
+        "Проверь доступ к alphacephei.com и huggingface.co.\n"
+        + "\n".join(failures[-4:]))
 
 
 def install_nicholas_wake_assets() -> None:
@@ -8309,18 +8350,7 @@ def install_nicholas_wake_assets() -> None:
             raise RuntimeError("Не удалось установить локальный Vosk. Проверь pip в Runtime: "
                                + done.stdout.decode("utf-8", "replace")[-500:])
         archive = stage / "model.zip"
-        import urllib.request as _ur
-        req = _ur.Request(NICHOLAS_VOSK_URL, headers={"User-Agent": "Nicholas-Voice/1.0"})
-        total = 0
-        with _ur.urlopen(req, timeout=35) as response, archive.open("wb") as output:
-            while True:
-                part = response.read(1024 * 1024)
-                if not part:
-                    break
-                total += len(part)
-                if total > 100 * 1024 * 1024:
-                    raise ValueError("Модель распознавания превышает допустимый размер")
-                output.write(part)
+        download_nicholas_wake_model(archive)
         with zipfile.ZipFile(archive) as package:
             files = package.infolist()
             if not files or sum(it.file_size for it in files) > 350 * 1024 * 1024:
@@ -8454,7 +8484,11 @@ class NicholasWakeListener(QObject):
         if error:
             self.failed = True
             self.set_status("Ошибка установки модели")
-            QMessageBox.warning(None, "Николас · активация по имени", error)
+            QMessageBox.warning(None, "Николас · активация по имени",
+                                "Не удалось завершить установку локальной модели.\n"
+                                "Николас и NPCore продолжают работать как обычно.\n\n"
+                                + str(error)[:2400] + "\n\n"
+                                "Повторить: Настройки Николаса → Поведение → Установить локальную модель…")
         else:
             self.failed = False
             self.set_status("Модель установлена")
