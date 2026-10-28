@@ -146,7 +146,7 @@ class AllowedApplicationTests(unittest.TestCase):
         dialog_text = ast.unparse(ALLOWED_UI)
         self.assertIn("QFileDialog.getOpenFileName(", dialog_text)
         self.assertIn("russian_text_input(", dialog_text)
-        self.assertIn('self.app._set("allowed_programs"', dialog_text)
+        self.assertIn("self.app._set('allowed_programs'", dialog_text)
 
 
 if __name__ == "__main__":
