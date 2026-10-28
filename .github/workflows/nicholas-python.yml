@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/tasks-dialog-close-button-20261028
+      - feature/nicholas-update-via-npcore-20261028
   pull_request:
     branches: [main]
   workflow_dispatch:
