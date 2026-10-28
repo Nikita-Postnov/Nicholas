@@ -158,7 +158,7 @@ class SpeechTests(unittest.TestCase):
         self.assertTrue(voice.active)
         self.assertFalse(chat._voice_running)
         mic.stop.assert_called_once_with(cancel=True)
-        self.assertEqual(voice.engine.words, [" Привет . У тебя 2 задачи."])
+        self.assertEqual(voice.engine.words, ["Привет . У тебя 2 задачи."])
         chat._resume_voice.assert_not_called()
         voice._state_changed(FakeEngine.State.Ready)
         self.assertFalse(voice.active)
