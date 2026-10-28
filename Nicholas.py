@@ -10393,9 +10393,13 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
 
 
 class NicholasDiagnosticsDialog(QDialog):
+    probe_result = Signal(str, str)
     def __init__(self, app):
         super().__init__(None)
         self.app = app
+        self._probe_busy = set()
+        self._probe_messages = {}
+        self.probe_result.connect(self._finish_probe)
         self.setWindowTitle("Николас · Диагностика")
         self.resize(670, 480)
         self.setStyleSheet("""
@@ -10418,6 +10422,12 @@ class NicholasDiagnosticsDialog(QDialog):
         self.report.setReadOnly(True)
         layout.addWidget(self.report)
         actions = QHBoxLayout()
+        self.network_button = QPushButton("Проверить NPCore")
+        self.network_button.clicked.connect(self.check_network)
+        actions.addWidget(self.network_button)
+        self.mic_button = QPushButton("Проверить микрофон")
+        self.mic_button.clicked.connect(self.check_microphone)
+        actions.addWidget(self.mic_button)
         refresh = QPushButton("Обновить")
         refresh.clicked.connect(self.refresh_report)
         actions.addWidget(refresh)
@@ -10433,7 +10443,70 @@ class NicholasDiagnosticsDialog(QDialog):
 
     def refresh_report(self):
         rows = nicholas_diagnostic_lines(self.app)
-        self.report.setPlainText("\n".join(f"{title}: {value}" for title, value in rows))
+        text = "\n".join(f"{title}: {value}" for title, value in rows)
+        for title, value in self._probe_messages.items():
+            text += f"\n{title}: {value}"
+        self.report.setPlainText(text)
+
+    def _start_probe(self, name, worker):
+        if name in self._probe_busy:
+            return
+        self._probe_busy.add(name)
+        button = self.network_button if name == "Проверка NPCore" else self.mic_button
+        button.setEnabled(False)
+        self._probe_messages[name] = "Проверяю…"
+        self.refresh_report()
+
+        def run():
+            try:
+                value = worker()
+            except Exception:
+                log.warning("Диагностика %s завершилась с ошибкой", name)
+                value = "Проверка не завершена. Повтори её позже."
+            self.probe_result.emit(name, value)
+
+        threading.Thread(target=run, name="nicholas-diagnostic", daemon=True).start()
+
+    def _finish_probe(self, name, value):
+        self._probe_busy.discard(name)
+        self._probe_messages[name] = value
+        button = self.network_button if name == "Проверка NPCore" else self.mic_button
+        button.setEnabled(True)
+        self.refresh_report()
+
+    def check_network(self):
+        link = self.app.rem.link
+        if not link:
+            self._probe_messages["Проверка NPCore"] = "Не подключён. Выполни привязку NPCore."
+            self.refresh_report()
+            return
+        server, token = link
+
+        def probe():
+            try:
+                response = http_json("GET", server + "/api/desk/reminders", token, timeout=7)
+                if not isinstance(response, dict):
+                    return "Ответ получен, но имеет неожиданный формат."
+                return "Сервер ответил, авторизация успешна."
+            except Exception as exc:
+                category, _ = _http_error(exc)
+                return {"auth": "Авторизация не прошла. Переподключи NPCore.",
+                        "net": "Нет связи с NPCore. Проверь сеть и адрес сервера.",
+                        "old": "Сервер не поддерживает проверяемый маршрут.",
+                        "err": "Сервер вернул ошибку."}.get(category, "Ошибка соединения.")
+
+        self._start_probe("Проверка NPCore", probe)
+
+    def check_microphone(self):
+        def probe():
+            if not IS_WIN:
+                return "Проверка устройств доступна только в Windows."
+            devices = ctypes.windll.winmm.waveInGetNumDevs()
+            if devices <= 0:
+                return "Windows не обнаружила устройства записи звука."
+            return f"Windows обнаружила устройств записи: {devices}. Это не проверка доступа или качества записи."
+
+        self._start_probe("Проверка микрофона", probe)
 
 
 #НП: Только явно разрешённые пользователем локальные EXE, без командной строки и сетевых путей.
