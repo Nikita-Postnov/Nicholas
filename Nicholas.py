@@ -4130,6 +4130,7 @@ class Pet(QWidget):
         self.walk_phase = 0.0
         self.moving = False
         self.dragging = False
+        self._pressed_palm = False
         self.press_pos: QPointF | None = None
         self.drag_hist: deque = deque(maxlen=6)
         self.swing = self.swing_v = 0.0
@@ -4919,6 +4920,9 @@ class Pet(QWidget):
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.MouseButton.LeftButton:
             self.press_pos = e.globalPosition()
+            px, py = self._palm_on_screen()
+            self._pressed_palm = (self.activity in ("high_five_offer", "wave", "handshake_offer")
+                                  and math.hypot(self.press_pos.x() - px, self.press_pos.y() - py) <= 26 * self.s)
             self.drag_hist.clear()
         elif e.button() == Qt.MouseButton.RightButton:
             self.window_menu(e.globalPosition().toPoint())
@@ -4927,6 +4931,9 @@ class Pet(QWidget):
         if self.press_pos is None:
             return
         g = e.globalPosition()
+        if self._pressed_palm and (g - self.press_pos).manhattanLength() <= 40 * self.s:
+            return
+        self._pressed_palm = False
         if not self.dragging and (g - self.press_pos).manhattanLength() > 6:
             self.dragging = True
             self.airborne = False
@@ -4959,13 +4966,16 @@ class Pet(QWidget):
         elif self.press_pos is not None:
             pos = e.globalPosition()
             px, py = self._palm_on_screen()
-            on_palm = math.hypot(pos.x() - px, pos.y() - py) <= 18 * self.s
-            if self.st.get("social_gestures", True) and on_palm and self.activity in ("wave", "high_five_offer"):
+            on_palm = math.hypot(pos.x() - px, pos.y() - py) <= 26 * self.s
+            if self.activity == "high_five_offer" and (on_palm or self._pressed_palm):
                 self.give_five()
-            elif self.st.get("social_gestures", True) and on_palm and self.activity == "handshake_offer":
+            elif self.st.get("social_gestures", True) and on_palm and self.activity == "wave":
+                self.give_five()
+            elif self.st.get("social_gestures", True) and (on_palm or self._pressed_palm) and self.activity == "handshake_offer":
                 self.shake_hands()
             else:
                 self.on_pet()
+        self._pressed_palm = False
         self.press_pos = None
 
     def dragEnterEvent(self, e) -> None:
@@ -5280,7 +5290,7 @@ class Pet(QWidget):
                 self._startle_dir = 1 if cur.x() > self.px else -1
                 if random.random() < 0.35:
                     self.say("startle")
-        if not self.st.get("social_gestures", True):
+        if not self.st.get("social_gestures", True) and self.activity != "high_five_offer":
             self._hover_palm_at = None
             return
         if self.dragging or self.airborne or self.activity in MOVING or self.activity in ("sleep", "nap_desk"):
@@ -8142,6 +8152,49 @@ def parse_delete_command(text):
         result["list_id"] = list_id
     return result
 
+def format_nicholas_chat(text: str) -> str:
+    """Представить ответ ИИ как читаемый текст, в том числе Markdown-таблицы."""
+    import re as _re
+
+    def plain(value):
+        value = _re.sub(r"\*\*(.*?)\*\*", r"\1", value)
+        value = _re.sub(r"(?<!\*)`([^`]+)`", r"\1", value)
+        return value.strip()
+
+    def cells(line):
+        return [plain(p) for p in line.strip().strip("|").split("|")]
+
+    def separator(line):
+        return bool(_re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", line))
+
+    lines = text.splitlines()
+    rendered = []
+    i = 0
+    while i < len(lines):
+        if i + 1 < len(lines) and "|" in lines[i] and separator(lines[i + 1]):
+            headers = cells(lines[i])
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip().startswith("|"):
+                values = cells(lines[i])
+                if len(values) != len(headers):
+                    rendered.append(plain(lines[i]))
+                    i += 1
+                    continue
+                rendered.append("")
+                first = values[0].lstrip("#№ ")
+                rendered.append(("№" + first) if headers[0].casefold() in ("id", "№", "номер") and first.isdecimal() else (headers[0] + ": " + values[0]))
+                for label, value in zip(headers[1:], values[1:]):
+                    if value:
+                        rendered.append(label + ": " + value)
+                i += 1
+            continue
+        line = lines[i]
+        line = _re.sub(r"^\s*#{1,6}\s+", "", line)
+        rendered.append(plain(line))
+        i += 1
+    return "\n".join(rendered).strip()
+
+
 class NPCoreChatDialog(QDialog):
     def __init__(self, app):
         super().__init__(None)
@@ -8156,8 +8209,8 @@ class NPCoreChatDialog(QDialog):
         self._voice_quick_pending = None
         self._record_pending = None
         self.setWindowTitle("Разговор с Николасом · NPCore")
-        self.resize(540, 505)
-        self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:8px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
+        self.resize(680, 580)
+        self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
         lay = QVBoxLayout(self)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
@@ -8167,6 +8220,13 @@ class NPCoreChatDialog(QDialog):
         self.edit.setMaximumHeight(95)
         lay.addWidget(self.transcript)
         lay.addWidget(self.edit)
+        toolbar = QHBoxLayout()
+        toolbar.addStretch(1)
+        self.clear_chat_button = QPushButton("Очистить чат")
+        self.clear_chat_button.setToolTip("Очистить видимую переписку и контекст диалога. Записи NPCore не удаляются.")
+        self.clear_chat_button.clicked.connect(self.clear_chat)
+        toolbar.addWidget(self.clear_chat_button)
+        lay.addLayout(toolbar)
         footer = QHBoxLayout()
         self.status = QLabel("Голос: при открытии включается микрофон · запись отправляется в NPCore")
         self.status.setWordWrap(True)
@@ -8179,6 +8239,11 @@ class NPCoreChatDialog(QDialog):
         footer.addWidget(self.mic_button)
         footer.addWidget(self.send)
         lay.addLayout(footer)
+
+    def clear_chat(self):
+        self.transcript.clear()
+        self.history.clear()
+        self.status.setText("Чат очищен. Заметки, задачи и сообщения NPCore не удалены.")
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -8508,7 +8573,7 @@ class NPCoreChatDialog(QDialog):
         if not answer:
             self.status.setText("Пустой ответ ИИ")
             return
-        self.transcript.appendPlainText("\nНиколас: " + answer)
+        self.transcript.appendPlainText("\nНиколас: " + format_nicholas_chat(answer))
         self.history.append({"role": "assistant", "content": answer[:1400]})
         self.history = self.history[-10:]
         sources = (data or {}).get("sources")
