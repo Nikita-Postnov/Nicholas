@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -56,7 +57,7 @@ class NicholasUpdaterTests(unittest.TestCase):
 
     def test_download_uses_npcore_pairing_without_github_cli(self):
         blob = example_source()
-        sha = hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\\0" + blob).hexdigest()
+        sha = hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\0" + blob).hexdigest()
         data = {"ok": True, "encoding": "base64",
                 "content": base64.b64encode(blob).decode(), "sha": sha}
         ns["load_link"] = lambda: ("https://example.org", "paired-token")
