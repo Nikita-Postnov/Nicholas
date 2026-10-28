@@ -3199,7 +3199,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
     "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
-    "allowed_programs": [], "voice_aliases": {},
+    "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
@@ -9142,6 +9142,24 @@ def normalize_voice_aliases(entries) -> dict:
     return result
 
 
+def normalize_voice_macros(entries) -> dict:
+    if not isinstance(entries, dict):
+        return {}
+    result = {}
+    for name, steps in list(entries.items())[:12]:
+        if not isinstance(name, str) or not isinstance(steps, list):
+            continue
+        phrase = " ".join(name.casefold().replace("ё", "е").split())
+        if (not 3 <= len(phrase) <= 48 or
+                not re.fullmatch(r"[а-яa-z0-9 ]+", phrase) or
+                not 1 <= len(steps) <= 5 or
+                any(not isinstance(item, str) or item not in CUSTOM_VOICE_ACTIONS for item in steps)):
+            continue
+        if phrase not in result and parse_windows_pc_command(phrase) is None:
+            result[phrase] = steps[:]
+    return result
+
+
 def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     """Распознаёт лишь самостоятельные команды Windows из явного белого списка."""
     if not isinstance(text, str) or len(text) > 130:
@@ -11114,6 +11132,68 @@ class NicholasApp(QObject):
             self.wake.pause()
             self.wake.set_status("Выключено")
 
+    def _add_voice_macro(self):
+        name, ok = russian_text_input(None, "Голосовой сценарий",
+            "Название сценария (например, рабочий режим):")
+        if not ok:
+            return
+        name = " ".join(name.casefold().replace("ё", "е").split())
+        if not normalize_voice_aliases({name: "calculator"}) or parse_windows_pc_command(name):
+            russian_warning(None, "Голосовой сценарий", "Недопустимое или занятое название.")
+            return
+        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
+        macros = normalize_voice_macros(self.state.get("voice_macros", {}))
+        if name in aliases or (name not in macros and len(macros) >= 12):
+            russian_warning(None, "Голосовой сценарий", "Название занято или достигнут лимит 12 сценариев.")
+            return
+        options = "\n".join(f"{i}. {label}" for i, label in enumerate(CUSTOM_VOICE_ACTIONS.values(), 1))
+        values, ok = russian_text_input(None, "Действия сценария",
+            "Введи от 1 до 5 номеров через запятую. Порядок сохраняется:\n" + options)
+        if not ok:
+            return
+        parts = [part.strip() for part in values.split(",")]
+        actions = list(CUSTOM_VOICE_ACTIONS)
+        if not 1 <= len(parts) <= 5 or any(not part.isascii() or not part.isdecimal() or not 1 <= int(part) <= len(actions) for part in parts):
+            russian_warning(None, "Голосовой сценарий", "Нужны номера от 1 до 7, максимум пять действий.")
+            return
+        macros[name] = [actions[int(part) - 1] for part in parts]
+        self._set("voice_macros", macros)
+
+    def _remove_voice_macro(self):
+        macros = normalize_voice_macros(self.state.get("voice_macros", {}))
+        if not macros:
+            russian_information(None, "Голосовые сценарии", "Сценариев пока нет.")
+            return
+        ordered = sorted(macros)
+        choices = "\n".join(f"{i}. {name}" for i, name in enumerate(ordered, 1))
+        answer, ok = russian_text_input(None, "Удаление сценария",
+            "Выбери номер сценария:\n" + choices)
+        if not ok or not answer.strip().isascii() or not answer.strip().isdecimal():
+            return
+        index = int(answer.strip()) - 1
+        if not 0 <= index < len(ordered):
+            return
+        if russian_question(None, "Удаление сценария", f"Удалить «{ordered[index]}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            macros.pop(ordered[index])
+            self._set("voice_macros", macros)
+
+    def _run_voice_macro(self, phrase):
+        normalized = " ".join(phrase.casefold().replace("ё", "е").strip(" ,:;.!?-—").split())
+        steps = normalize_voice_macros(self.state.get("voice_macros", {})).get(normalized)
+        if steps is None:
+            return False
+        results = []
+        for action in steps:
+            try:
+                results.append(execute_windows_pc_command(action))
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                results.append("Сценарий остановлен: " + str(exc)[:120])
+                break
+        self.pet.say("status", force=True, report="; ".join(results)[:300])
+        return True
+
     def _add_voice_alias(self):
         phrase, ok = russian_text_input(None, "Своя голосовая фраза",
             "Произнеси эту фразу после обращения «Николас». Введи короткое уникальное название:")
@@ -11214,6 +11294,9 @@ class NicholasApp(QObject):
         if pet is not None:
             pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
+        if command and self._run_voice_macro(command):
+            self.wake.resume()
+            return
         action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
             try:
@@ -11449,6 +11532,8 @@ class NicholasApp(QObject):
             option.setChecked(st.get("mic_sensitivity", "normal") == level)
             option.triggered.connect(lambda checked=False, value=level: self._set("mic_sensitivity", value))
             sensitivity_group.addAction(option)
+        behavior.addAction("Добавить голосовой сценарий…", self._add_voice_macro)
+        behavior.addAction("Удалить голосовой сценарий…", self._remove_voice_macro)
         behavior.addAction("Добавить свою голосовую фразу…", self._add_voice_alias)
         behavior.addAction("Удалить голосовую фразу…", self._remove_voice_alias)
         behavior.addAction("Очистить свои голосовые фразы…", self._clear_voice_aliases)
