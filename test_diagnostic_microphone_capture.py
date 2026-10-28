@@ -2,7 +2,7 @@ import ast
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
 
 SOURCE = Path(__file__).with_name("Nicholas.py")
 
@@ -11,10 +11,10 @@ def load_probe(is_windows, timer):
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
     node = next(item for item in tree.body if isinstance(item, ast.FunctionDef)
                 and item.name == "probe_nicholas_microphone_capture")
-    namespace = {"IS_WIN": is_windows, "threading": threading,
+    namespace = {"IS_WIN": is_windows,
+                 "threading": SimpleNamespace(Event=threading.Event, Timer=timer),
                  "_nicholas_record_microphone": lambda stop: b""}
-    with patch.object(threading, "Timer", timer):
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
     return namespace["probe_nicholas_microphone_capture"]
 
 
