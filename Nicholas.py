@@ -6295,6 +6295,10 @@ class Pet(QWidget):
             pose.hands = ((-19.0, -58.0), (23.5 + 10.0 * k, -49.0 - 58.0 * k))
             pose.grip = (True, False)
             pose.hand_shape = ("rest", "open")
+            pose.head_tilt = -3.0 * k
+            pose.body_tilt = 1.6 * k
+            pose.bob -= 1.1 * k
+            pose.look = (0.0, -0.5 * k)
             pose.eyes, pose.mouth, pose.brows = "happy", "smile", "raised"
         elif a == "wave":
             w = math.sin(now * 14) * 4
@@ -6383,15 +6387,23 @@ class Pet(QWidget):
             pose.hands = ((-3.5 + rr, -63.0 - abs(rr) * 0.3), (3.5 - rr, -64.0 + abs(rr) * 0.3))
             pose.eyes, pose.mouth, pose.brows = "happy", "grin", "raised"
         elif a == "high_five_offer":                    # ладонь поднята и ждёт; чуть «подманивает»
-            k = _smooth(min(1.0, t / 0.35))
+            k = _smooth(min(1.0, t / 0.35)) * _smooth(min(1.0, (self.act_dur - t) / 0.4))
             beckon = math.sin(now * 3.2) * 1.4
             pose.hands = (L, (23.5 + (30.0 - 23.5) * k, -49.0 + (-104.0 + beckon + 49.0) * k))
+            pose.laptop = "open"
+            pose.grip = (True, False)
+            pose.hand_shape = ("rest", "palm")
             pose.eyes = "happy" if (t % 2.6) > 0.4 else "open"
             pose.mouth, pose.brows = "grin", "raised"
             pose.body_tilt = 2.5 * k
         elif a == "high_five":                          # хлопок: ладонь вперёд-вверх, отдача, звёздочки
             hit = math.exp(-max(0.0, t - 0.06) * 9.0) if t >= 0.06 else 0.0
-            pose.hands = (L, (28.0 + 3.0 * hit, -108.0 + 7.0 * hit))
+            release = _smooth(min(1.0, (self.act_dur - t) / 0.45))
+            pose.hands = (L, (23.5 + (4.5 + 3.0 * hit) * release,
+                               -49.0 + (-59.0 + 7.0 * hit) * release))
+            pose.laptop = "open"
+            pose.grip = (True, False)
+            pose.hand_shape = ("rest", "palm")
             pose.sparks = (0.0, hit)
             pose.eyes, pose.mouth, pose.brows = "happy", "grin", "raised"
             pose.bob = 1.6 * hit
