@@ -20,10 +20,15 @@ class AdaptiveMicrophoneThresholdTests(unittest.TestCase):
         self.assertEqual(threshold(200), 600.0)
         self.assertEqual(threshold(1000), 1800.0)
 
+    def test_presets_and_invalid_value_fallback(self):
+        self.assertLess(threshold(200, "high"), threshold(200, "normal"))
+        self.assertGreater(threshold(200, "low"), threshold(200, "normal"))
+        self.assertEqual(threshold(200, "unknown"), threshold(200, "normal"))
+
     def test_live_capture_uses_bounded_ambient_estimate(self):
         capture = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "_nicholas_record_microphone")
         source = ast.unparse(capture)
-        self.assertIn("threshold = nicholas_voice_threshold(noise_floor)", source)
+        self.assertIn("threshold = nicholas_voice_threshold(noise_floor, sensitivity)", source)
         self.assertIn("noise_floor = 0.96 * noise_floor + 0.04 * power", source)
         self.assertIn("if power > threshold", source)
 
