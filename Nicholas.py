@@ -48,6 +48,7 @@ import json
 import hashlib
 import logging
 import math
+import ntpath
 import os
 import random
 import re
@@ -72,7 +73,7 @@ try:
                                QPolygonF, QTransform)
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (QApplication, QDialog, QGridLayout, QHBoxLayout, QInputDialog,
-                                   QCheckBox, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSystemTrayIcon,
+                                   QCheckBox, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSystemTrayIcon,
                                    QVBoxLayout, QWidget)
 except ImportError:
     _py = os.path.join(os.path.dirname(sys.executable), "python.exe")
@@ -3198,6 +3199,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
     "weather_last": None, "hotkey": True, "wake_by_name": True, "capture_queue": [],
+    "allowed_programs": [],
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
@@ -9558,6 +9560,9 @@ class NPCoreChatDialog(QDialog):
                            action_override: str | None = None) -> bool:
         action = parse_windows_pc_command(text) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
+            handler = getattr(self.app, "run_allowed_program_command", None)
+            if callable(handler) and handler(text, self) is not None:
+                return True
             return False
         self._task_focus = None
         if self._voice_running:
@@ -10299,6 +10304,141 @@ class NicholasDiagnosticsDialog(QDialog):
         self.report.setPlainText("\n".join(f"{title}: {value}" for title, value in rows))
 
 
+#НП: Только явно разрешённые пользователем локальные EXE, без командной строки и сетевых путей.
+def normalize_allowed_programs(entries) -> list[dict[str, str]]:
+    if not isinstance(entries, list):
+        return []
+    result = []
+    seen = set()
+    dangerous = frozenset(("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe",
+                           "cscript.exe", "mshta.exe", "rundll32.exe",
+                           "regsvr32.exe", "msiexec.exe"))
+    for item in entries[:60]:
+        if not isinstance(item, dict):
+            continue
+        alias = item.get("name")
+        path = item.get("path")
+        if not isinstance(alias, str) or not isinstance(path, str):
+            continue
+        alias = " ".join(alias.strip().split())
+        folded = alias.casefold().replace("ё", "е")
+        if (not 1 <= len(alias) <= 36 or
+                not re.fullmatch(r"[а-яА-ЯёЁa-zA-Z0-9][а-яА-ЯёЁa-zA-Z0-9 _.-]{0,35}", alias) or
+                folded in seen or len(result) >= 20):
+            continue
+        #НП: UNC, относительные пути, device paths и аргументы запуска запрещены.
+        if (not 5 <= len(path) <= 320 or path.startswith(("\\\\", "//")) or
+                not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.exe", path, re.IGNORECASE) or
+                any(part in ("", ".", "..") for part in path[3:].split("\\")) or
+                not ntpath.isabs(path) or
+                ntpath.basename(path).casefold() in dangerous):
+            continue
+        seen.add(folded)
+        result.append({"name": alias, "path": ntpath.normpath(path)})
+    return result
+
+
+def allowed_program_for_phrase(text, entries):
+    if not isinstance(text, str) or not 0 < len(text) <= 130:
+        return None
+    phrase = text.strip().casefold().replace("ё", "е")
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    match = re.fullmatch(r"(?:открой|запусти)\s+(.+)", phrase)
+    if not match:
+        return None
+    target = match.group(1).strip()
+    for program in normalize_allowed_programs(entries):
+        if target == program["name"].casefold().replace("ё", "е"):
+            return program
+    return None
+
+
+class NicholasAllowedProgramsDialog(QDialog):
+    def __init__(self, app):
+        super().__init__(None)
+        self.app = app
+        self.setWindowTitle("Николас · Разрешённые программы")
+        self.resize(700, 440)
+        self.setStyleSheet("""
+            QDialog {background:#10161d;color:#e6edf3;}
+            QLabel {color:#e6edf3;}
+            QListWidget {background:#161b22;color:#e6edf3;border:1px solid #56606e;
+                         border-radius:5px;padding:8px;}
+            QPushButton {background:#223a33;color:white;border:1px solid #4ade80;
+                         border-radius:5px;padding:8px;}
+        """)
+        layout = QVBoxLayout(self)
+        hint = QLabel("Добавляй только программы, которым доверяешь. Николас не принимает пути "
+                      "от ИИ: запуск разрешён лишь по выбранному имени, после подтверждения.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.items = QListWidget()
+        layout.addWidget(self.items)
+        buttons = QHBoxLayout()
+        add = QPushButton("Добавить EXE…")
+        add.clicked.connect(self.add_program)
+        buttons.addWidget(add)
+        remove = QPushButton("Удалить из списка")
+        remove.clicked.connect(self.remove_program)
+        buttons.addWidget(remove)
+        buttons.addStretch()
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.refresh_items()
+
+    def refresh_items(self):
+        self.items.clear()
+        for app in normalize_allowed_programs(self.app.state.get("allowed_programs", [])):
+            item = QListWidgetItem(f'{app["name"]} — {ntpath.basename(app["path"])}')
+            item.setData(Qt.ItemDataRole.UserRole, app["name"])
+            item.setToolTip(app["path"])
+            self.items.addItem(item)
+
+    def add_program(self):
+        if not IS_WIN:
+            russian_warning(self, "Разрешённые программы", "Доступно только в Windows.")
+            return
+        entries = normalize_allowed_programs(self.app.state.get("allowed_programs", []))
+        if len(entries) >= 20:
+            russian_warning(self, "Разрешённые программы", "Не более 20 программ.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл программы",
+                                               str(Path.home()), "Программы Windows (*.exe)")
+        if not path:
+            return
+        path = ntpath.normpath(path)
+        if not Path(path).is_file() or Path(path).is_symlink():
+            russian_warning(self, "Разрешённые программы", "Файл не найден или является ссылкой.")
+            return
+        name, ok = russian_text_input(self, "Название команды", "Как назвать программу?",
+                                      text=ntpath.splitext(ntpath.basename(path))[0][:36])
+        if not ok:
+            return
+        item = {"name": name, "path": path}
+        valid = normalize_allowed_programs([item])
+        if not valid or len(normalize_allowed_programs(entries + valid)) != len(entries) + 1:
+            russian_warning(self, "Разрешённые программы",
+                            "Недопустимое или уже занятое имя, либо небезопасный путь.")
+            return
+        self.app._set("allowed_programs", entries + valid)
+        self.refresh_items()
+
+    def remove_program(self):
+        item = self.items.currentItem()
+        if item is None:
+            return
+        selected = item.data(Qt.ItemDataRole.UserRole)
+        entries = [entry for entry in normalize_allowed_programs(
+            self.app.state.get("allowed_programs", [])) if entry["name"] != selected]
+        self.app._set("allowed_programs", entries)
+        self.refresh_items()
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -10420,7 +10560,9 @@ class NicholasApp(QObject):
         command = remaining_nicholas_command(phrase)
         self.open_npcore_chat()
         dlg = self._npcore_chat
-        if command and parse_windows_pc_command(command) and not self.rem.connected:
+        if (command and not self.rem.connected and
+                (parse_windows_pc_command(command) or
+                 allowed_program_for_phrase(command, self.state.get("allowed_programs", [])))):
             dlg._voice_auto = False
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
@@ -10518,6 +10660,7 @@ class NicholasApp(QObject):
         actions.addAction("✋  Дай пять!", pet.offer_five)
         actions.addSeparator()
         actions.addAction("🖥  Управление Windows…", self.show_windows_commands)
+        actions.addAction("🗂  Разрешённые программы…", self.show_allowed_programs)
         m.addSeparator()
         npcore = m.addMenu("NPCore")
         cap = npcore.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
@@ -11095,6 +11238,45 @@ class NicholasApp(QObject):
 
     def show_diagnostics(self) -> None:
         NicholasDiagnosticsDialog(self).exec()
+
+    def show_allowed_programs(self) -> None:
+        NicholasAllowedProgramsDialog(self).exec()
+
+    def run_allowed_program_command(self, phrase: str, dialog) -> str | None:
+        program = allowed_program_for_phrase(phrase, self.state.get("allowed_programs", []))
+        if program is None:
+            return None
+        if getattr(dialog, "_voice_running", False):
+            dialog.microphone.stop(cancel=True)
+            dialog._voice_running = False
+        path = Path(program["path"])
+        label = program["name"]
+        approved = russian_question(
+            dialog, "Запуск разрешённой программы",
+            f'Запустить «{label}»?\n\nФайл: {path}\n\n'
+            "Выполняется только выбранная программа без дополнительных аргументов.",
+        ) == QMessageBox.StandardButton.Yes
+        if not approved:
+            message = "Запуск программы отменён."
+        else:
+            try:
+                if not IS_WIN or not path.is_file() or path.is_symlink():
+                    raise OSError("Программа отсутствует либо путь больше не разрешён")
+                subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                                 close_fds=True, creationflags=CREATE_NO_WINDOW)
+                message = f'Запустил «{label}».'
+            except OSError as exc:
+                message = "Не удалось запустить программу: " + str(exc)[:200]
+        dialog._task_focus = None
+        dialog.status.setText(message)
+        dialog.transcript.appendPlainText("\nНиколас: " + message)
+        dialog.edit.clear()
+        resume = getattr(dialog, "_resume_voice", None)
+        if callable(resume):
+            resume()
+        return message
+
+
 
     def _on_conn(self) -> None:
         sock = self.server.nextPendingConnection()
