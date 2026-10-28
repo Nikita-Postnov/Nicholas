@@ -10570,6 +10570,123 @@ class NicholasAllowedProgramsDialog(QDialog):
         self.refresh_items()
 
 
+#НП: Очередь созданных офлайн-записей показываем локально и удаляем только с подтверждением.
+def pending_capture_rows(entries) -> list[dict]:
+    if not isinstance(entries, list):
+        return []
+    result = []
+    for item in entries[:20]:
+        if not isinstance(item, dict):
+            continue
+        rid = item.get("rid")
+        text = item.get("text")
+        if not isinstance(rid, str) or not 4 <= len(rid) <= 120:
+            continue
+        if not isinstance(text, str) or not text.strip():
+            continue
+        result.append({"rid": rid, "text": text[:1000], "mode": item.get("mode")})
+    return result
+
+
+class NicholasOfflineQueueDialog(QDialog):
+    def __init__(self, app):
+        super().__init__(None)
+        self.app = app
+        self.setWindowTitle("Николас · Отложенные записи NPCore")
+        self.resize(710, 470)
+        self.setStyleSheet("""
+            QDialog {background:#10161d;color:#e6edf3;}
+            QLabel {color:#e6edf3;}
+            QListWidget {background:#161b22;color:#e6edf3;border:1px solid #56606e;
+                         border-radius:5px;padding:8px;}
+            QPushButton {background:#223a33;color:white;border:1px solid #4ade80;
+                         border-radius:5px;padding:8px;}
+        """)
+        layout = QVBoxLayout(self)
+        hint = QLabel("Здесь только записи, сохранённые при отсутствии связи с NPCore. "
+                      "Николас отправляет их автоматически после восстановления соединения. "
+                      "Удаление из этого списка не удаляет записи с сервера.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.items = QListWidget()
+        layout.addWidget(self.items)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        controls = QHBoxLayout()
+        retry = QPushButton("Попробовать отправить")
+        retry.clicked.connect(self.retry)
+        controls.addWidget(retry)
+        remove = QPushButton("Удалить отложенную запись")
+        remove.clicked.connect(self.remove_selected)
+        controls.addWidget(remove)
+        update = QPushButton("Обновить список")
+        update.clicked.connect(self.refresh_items)
+        controls.addWidget(update)
+        controls.addStretch()
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.accept)
+        controls.addWidget(close)
+        layout.addLayout(controls)
+        self.refresh_items()
+
+    def refresh_items(self):
+        self.items.clear()
+        entries = pending_capture_rows(self.app.state.get("capture_queue"))
+        for entry in entries:
+            text = " ".join(entry["text"].split())
+            item = QListWidgetItem("🕓 " + (text[:110] + "…" if len(text) > 110 else text))
+            item.setData(Qt.ItemDataRole.UserRole, entry["rid"])
+            item.setToolTip(entry["text"])
+            self.items.addItem(item)
+        self.status.setText(f"Отложенных записей: {len(entries)}")
+
+    def retry(self):
+        if not self.app.rem.connected:
+            self.status.setText("Сначала подключи NPCore. Записи сохраняются локально.")
+            return
+        busy_before = any(name.startswith("quick:") for name in self.app.rem._busy)
+        self.app.flush_captures()
+        busy_after = any(name.startswith("quick:") for name in self.app.rem._busy)
+        if busy_after and not busy_before:
+            self.status.setText("Отправка началась. Запись исчезнет из очереди после ответа NPCore.")
+        else:
+            self.status.setText("Отправка сейчас недоступна или уже выполняется. Записи сохранены.")
+
+    def remove_selected(self):
+        selected = self.items.currentItem()
+        if selected is None:
+            self.status.setText("Выбери запись из списка.")
+            return
+        rid = selected.data(Qt.ItemDataRole.UserRole)
+        entries = pending_capture_rows(self.app.state.get("capture_queue"))
+        item = next((row for row in entries if row["rid"] == rid), None)
+        if item is None:
+            self.refresh_items()
+            return
+        accepted = russian_question(
+            self, "Удаление отложенной записи",
+            "Удалить эту локальную запись без отправки в NPCore?\n\n"
+            + item["text"][:300] + "\n\nДействие необратимо.",
+        ) == QMessageBox.StandardButton.Yes
+        if not accepted:
+            self.status.setText("Удаление отменено, запись сохранена.")
+            return
+        #НП: Нельзя удалять запись, если её уже отправляет фоновый работник.
+        active = any(name.startswith("quick:") for name in self.app.rem._busy)
+        if active:
+            self.status.setText("Идёт отправка. Повтори удаление после завершения.")
+            return
+        queue = self.app.state.get("capture_queue")
+        if not isinstance(queue, list):
+            return
+        self.app.state["capture_queue"] = [row for row in queue if
+                                           not isinstance(row, dict) or row.get("rid") != rid]
+        save_state(self.app.state)
+        self.refresh_items()
+
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -10799,6 +10916,7 @@ class NicholasApp(QObject):
                                else "📝  Записать в NPCore…", lambda: self.open_capture())
         cap.setToolTip("Напоминание или заметка одной строкой — сразу в бота и Mini App")
         npcore.addAction("💬  Разговор с Николасом…", self.open_npcore_chat)
+        npcore.addAction("🕓  Отложенные записи…", self.show_offline_queue)
         hk = npcore.addAction(f"Горячая клавиша {HOTKEY_TEXT} — записать" +
                          (" (занята другой программой)" if self.hotkey is not None and not self.hotkey.ok and IS_WIN
                           else ""))
@@ -11393,6 +11511,9 @@ class NicholasApp(QObject):
 
     def show_diagnostics(self) -> None:
         NicholasDiagnosticsDialog(self).exec()
+
+    def show_offline_queue(self) -> None:
+        NicholasOfflineQueueDialog(self).exec()
 
     def _toggle_speech(self, enabled: bool) -> None:
         if not self.speech.enable(enabled):
