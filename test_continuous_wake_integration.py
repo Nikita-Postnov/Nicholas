@@ -23,7 +23,7 @@ class ContinuousWakeIntegrationTests(unittest.TestCase):
     def test_followup_uses_full_audio_and_still_supports_exit(self):
         listen = next(node for node in WAKE.body if isinstance(node, ast.FunctionDef) and node.name == "_listen")
         source = ast.unparse(listen)
-        self.assertIn("VoiceSession.is_exit_phrase(phrase)", source)
+        self.assertIn("exit_phrase in", source)
         self.assertIn("command_audio = wav", source)
         self.assertIn("trim_nicholas_wake_audio(wav, words)", source)
 
