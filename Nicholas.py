@@ -8292,6 +8292,50 @@ def remaining_nicholas_command(phrase: str) -> str:
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
 
 
+def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
+    """Возвращает WAV строго после окончания слова активации, без предыстории."""
+    import io
+    import wave
+
+    if not wav or not isinstance(words, list):
+        return b""
+    wake_end = None
+    for entry in words:
+        if not isinstance(entry, dict):
+            continue
+        word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?")
+        if word != "николас":
+            continue
+        timestamp = entry.get("end")
+        if isinstance(timestamp, (int, float)) and math.isfinite(timestamp) and timestamp >= 0:
+            wake_end = float(timestamp)
+        break
+    if wake_end is None:
+        return b""
+    try:
+        with wave.open(io.BytesIO(wav), "rb") as source:
+            if source.getnchannels() != 1 or source.getsampwidth() != 2:
+                return b""
+            rate = source.getframerate()
+            total_frames = source.getnframes()
+            start = math.ceil(wake_end * rate)
+            if start < 0 or start >= total_frames:
+                return b""
+            source.setpos(start)
+            pcm = source.readframes(total_frames - start)
+            if len(pcm) < int(rate * 0.12) * 2:
+                return b""
+            output = io.BytesIO()
+            with wave.open(output, "wb") as target:
+                target.setnchannels(1)
+                target.setsampwidth(2)
+                target.setframerate(rate)
+                target.writeframes(pcm)
+            return output.getvalue()
+    except (OSError, EOFError, ValueError, wave.Error):
+        return b""
+
+
 def wake_assets_present() -> bool:
     root = NICHOLAS_VOICE_DIR
     return ((root / "vendor" / "vosk" / "__init__.py").is_file()
@@ -8384,6 +8428,7 @@ class NicholasWakeListener(QObject):
     detected = Signal(object, str)
     notice = Signal(str)
     installed = Signal(str)
+    healthy = Signal()
 
     def __init__(self, app):
         super().__init__(app)
@@ -8394,10 +8439,18 @@ class NicholasWakeListener(QObject):
         self.paused = False
         self.failed = False
         self.installing = False
+        self._fails = 0
+        self._retry_at = 0.0
         self.installed.connect(self._installed)
+        self.healthy.connect(self._reset_failures)
 
     def set_status(self, status: str):
         self.status = status
+
+    def _reset_failures(self):
+        self._fails = 0
+        self._retry_at = 0.0
+        self.failed = False
 
     def stop(self):
         self.stop_event.set()
@@ -8420,7 +8473,7 @@ class NicholasWakeListener(QObject):
             elif not self.app.rem.connected:
                 self.set_status("Ожидает подключения NPCore")
             return
-        if self.failed or self.installing:
+        if self.failed or self.installing or time.monotonic() < self._retry_at:
             return
         if not wake_assets_present():
             self.set_status("Нужна локальная модель")
@@ -8455,19 +8508,30 @@ class NicholasWakeListener(QObject):
                     if source.getnchannels() != 1 or source.getsampwidth() != 2:
                         continue
                     recognizer = KaldiRecognizer(model, rate)
+                    recognizer.SetWords(True)
+                    segments = []
+                    words = []
                     while not stop.is_set():
                         pcm = source.readframes(4000)
                         if not pcm:
                             break
-                        recognizer.AcceptWaveform(pcm)
+                        if recognizer.AcceptWaveform(pcm):
+                            part = json.loads(recognizer.Result())
+                            segments.append(str(part.get("text") or ""))
+                            words.extend(part.get("result") or [])
                     if stop.is_set():
                         break
-                    result = json.loads(recognizer.FinalResult())
-                phrase = str(result.get("text") or "").strip()
+                    final = json.loads(recognizer.FinalResult())
+                    segments.append(str(final.get("text") or ""))
+                    words.extend(final.get("result") or [])
+                phrase = " ".join(segment for segment in segments if segment).strip()
                 if contains_nicholas_wake(phrase):
+                    #НП: Только пост-активационная часть либо пустая запись, без утечки фоновой речи.
+                    command_audio = trim_nicholas_wake_audio(wav, words)
                     stop.set()
-                    self.detected.emit(wav, phrase)
+                    self.detected.emit(command_audio, phrase)
                     break
+                self.healthy.emit()
         except Exception as exc:
             if not stop.is_set():
                 self.notice.emit("Ошибка голосовой активации: " + str(exc)[:160])
@@ -8498,7 +8562,7 @@ class NicholasWakeListener(QObject):
                                 + str(error)[:2400] + "\n\n"
                                 "Повторить: Настройки Николаса → Поведение → Установить локальную модель…")
         else:
-            self.failed = False
+            self._reset_failures()
             self.set_status("Модель установлена")
             self.resume()
             QMessageBox.information(None, "Николас · активация по имени",
@@ -8829,7 +8893,6 @@ class NPCoreChatDialog(QDialog):
         self._voice_auto = False
         self.microphone.stop(cancel=True)
         self._voice_running = False
-        self.app.wake.resume()
         super().closeEvent(event)
 
     def toggle_voice(self):
@@ -9699,7 +9762,7 @@ class NicholasApp(QObject):
         self.state["wake_by_name"] = bool(enabled)
         save_state(self.state)
         if enabled:
-            self.wake.failed = False
+            self.wake._reset_failures()
             self.wake.resume()
         else:
             self.wake.pause()
@@ -9710,7 +9773,7 @@ class NicholasApp(QObject):
             return
         if wake_assets_present():
             QMessageBox.information(None, "Николас", "Локальная модель Vosk уже установлена.")
-            self.wake.failed = False
+            self.wake._reset_failures()
             self.wake.resume()
             return
         answer = QMessageBox.question(None, "Николас · голос",
@@ -9722,17 +9785,27 @@ class NicholasApp(QObject):
             self.wake.start_install()
 
     def _on_wake_error(self, message):
-        self.wake.failed = True
+        if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
+            return
+        self.wake._fails += 1
         self.wake.set_status(message)
-        log.warning("wake listener: %s", message)
+        log.warning("wake listener attempt %s: %s", self.wake._fails, message)
+        if self.wake._fails >= 5:
+            self.wake.failed = True
+            self.wake.set_status("Голосовая активация приостановлена после 5 ошибок. Включи её заново в меню.")
+            return
+        delay = min(300, 15 * 2 ** self.wake._fails)
+        self.wake._retry_at = time.monotonic() + delay
+        QTimer.singleShot(delay * 1000, self.wake.refresh)
 
     def _on_wake_detected(self, wav, phrase):
         if self._quitting or not self.state.get("wake_by_name", True):
             return
+        self.wake._reset_failures()
         self.wake.pause()
         command = remaining_nicholas_command(phrase)
         self.open_npcore_chat()
-        if not command or not self.rem.connected:
+        if not command or not wav or not self.rem.connected:
             return
         dlg = self._npcore_chat
         dlg._voice_request = True
