@@ -29,6 +29,23 @@ class VoiceSessionTests(unittest.TestCase):
         session.close()
         self.assertFalse(session.is_listening(2))
 
+    def test_pause_during_own_speech_preserves_remaining_time(self):
+        session = VoiceSession(timeout_seconds=10)
+        session.start(100)
+        session.pause(103)
+        self.assertFalse(session.is_listening(200))
+        self.assertFalse(session.accept(200))
+        self.assertTrue(session.resume(200))
+        self.assertTrue(session.is_listening(206))
+        self.assertFalse(session.is_listening(207))
+
+    def test_close_during_pause_cannot_resume(self):
+        session = VoiceSession()
+        session.start(1)
+        session.pause(2)
+        session.close()
+        self.assertFalse(session.resume(3))
+
     def test_reject_invalid_timing(self):
         with self.assertRaises(ValueError):
             VoiceSession(timeout_seconds=-1)
