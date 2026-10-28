@@ -9125,7 +9125,7 @@ def parse_windows_pc_command(text: str) -> str | None:
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
-    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр)\s+", "", phrase)
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра|пожалуйста можешь)\s+", "", phrase)
     phrase = re.sub(r"\b(?:пэ\s+ка|пэка|пека)\b", "пк", phrase)
     for action, variants in WINDOWS_PC_PHRASES.items():
         if phrase in variants:
