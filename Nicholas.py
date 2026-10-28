@@ -9898,6 +9898,8 @@ class NicholasApp(QObject):
         command = remaining_nicholas_command(phrase)
         self.open_npcore_chat()
         dlg = self._npcore_chat
+        if command and parse_windows_pc_command(command) and not self.rem.connected:
+            dlg._voice_auto = False
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
         if not command or not wav or not self.rem.connected:
@@ -10502,7 +10504,8 @@ class NicholasApp(QObject):
             "Команды из распознанной фразы обрабатываются локально до обращения к NPCore.\n\n"
             "Выключение, перезагрузка, блокировка и сон требуют подтверждения. "
             "Произвольные команды и скрипты Николас не выполняет. "
-            "Для голосового распознавания требуется подключение к NPCore.")
+            "Локальные голосовые команды работают без NPCore при установленной модели Vosk. "
+            "Для остальных голосовых запросов требуется подключение к NPCore.")
 
     def open_npcore_chat(self) -> None:
         if self._npcore_chat is None:
