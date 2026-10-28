@@ -201,8 +201,16 @@ def build(launcher_root: Path, nicholas: Path, output: Path, *, preflight: bool 
                 for p in sorted(stage.rglob("*")):
                     if p.is_file():
                         zf.write(p, p.relative_to(stage.parent).as_posix())
-                if zf.testzip() is not None:
-                    raise OSError("ZIP archive integrity error")
+            #НП: ZIP должен быть закрыт до чтения: проверка при активной
+            #НП: записи может выдавать ложную ошибку CRC для Nicholas.py.
+            with zipfile.ZipFile(tmp_zip, "r", allowZip64=True) as check:
+                broken = check.testzip()
+                if broken is not None:
+                    raise OSError("ZIP archive integrity error: " + broken)
+                if "Nicholas_Portable/Runtime/pythonw.exe" not in check.namelist():
+                    raise OSError("Runtime/pythonw.exe missing from finished archive")
+                if hashlib.sha256(check.read("Nicholas_Portable/Nicholas.py")).hexdigest() != source_sha:
+                    raise OSError("Nicholas.py checksum mismatch inside finished archive")
             os.replace(tmp_zip, out)
         finally:
             if os.path.exists(tmp_zip):
