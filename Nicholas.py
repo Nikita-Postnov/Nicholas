@@ -3200,6 +3200,7 @@ DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
     "weather_last": None, "hotkey": True, "wake_by_name": True, "capture_queue": [],
     "allowed_programs": [],
+    "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
@@ -9206,6 +9207,124 @@ def execute_windows_pc_command(action: str) -> str:
     return WINDOWS_PC_TITLES[action]
 
 
+#НП: Необязательная русская озвучка через локальный движок Windows/Qt; по умолчанию выключена.
+class NicholasSpeech(QObject):
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.engine = None
+        self.speech_type = None
+        self.active = False
+        self.chat = None
+        self.wake_paused = False
+        self.problem = ""
+
+    def enable(self, value: bool) -> bool:
+        if not value:
+            self.app._set("tts_on", False)
+            self.stop()
+            return True
+        if not self._ensure_engine():
+            return False
+        self.app._set("tts_on", True)
+        return True
+
+    def _ensure_engine(self) -> bool:
+        if self.engine is not None:
+            return True
+        if not IS_WIN:
+            self.problem = "Озвучивание доступно только в Windows."
+            return False
+        try:
+            from PySide6.QtTextToSpeech import QTextToSpeech
+            if not QTextToSpeech.availableEngines():
+                self.problem = "В Portable Runtime нет доступного движка Qt TextToSpeech."
+                return False
+            engine = QTextToSpeech(self)
+            if engine.state() == QTextToSpeech.State.Error:
+                self.problem = "Windows не удалось запустить движок озвучивания."
+                engine.deleteLater()
+                return False
+            locales = engine.availableLocales()
+            russian = next((locale for locale in locales
+                            if locale.language() == QLocale.Language.Russian), None)
+            if russian is None:
+                self.problem = "В Windows отсутствует поддерживаемый русский голос."
+                engine.deleteLater()
+                return False
+            engine.setLocale(russian)
+            engine.setRate(max(-0.5, min(0.5, float(self.app.state.get("tts_rate", 0.0)))))
+            engine.setVolume(max(0.0, min(1.0, float(self.app.state.get("tts_volume", 0.8)))))
+            engine.stateChanged.connect(self._state_changed)
+            self.engine, self.speech_type = engine, QTextToSpeech
+            self.problem = ""
+            return True
+        except (ImportError, RuntimeError, ValueError, AttributeError) as exc:
+            self.problem = "Не удалось инициализировать озвучивание: " + str(exc)[:180]
+            log.warning("Nicholas TTS: %s", self.problem)
+            return False
+
+    def speak(self, text: str, chat=None) -> bool:
+        if not self.app.state.get("tts_on", False) or not isinstance(text, str) or not text.strip():
+            return False
+        if not self._ensure_engine():
+            return False
+        spoken = re.sub(r"\s+", " ", re.sub(r"[*_\x60#|]+", " ", text)).strip()[:800]
+        if not spoken:
+            return False
+        self.stop()
+        self.chat = chat
+        if chat is not None and getattr(chat, "_voice_running", False):
+            chat.microphone.stop(cancel=True)
+            chat._voice_running = False
+        wake = getattr(self.app, "wake", None)
+        if wake is not None and chat is None and not wake.paused:
+            wake.pause()
+            self.wake_paused = True
+        self.active = True
+        try:
+            self.engine.say(spoken)
+            return True
+        except (RuntimeError, ValueError) as exc:
+            self.problem = "Ошибка воспроизведения: " + str(exc)[:180]
+            self._release()
+            return False
+
+    def set_rate(self, value: float) -> None:
+        self.app._set("tts_rate", value)
+        if self.engine is not None:
+            self.engine.setRate(value)
+
+    def set_volume(self, value: float) -> None:
+        self.app._set("tts_volume", value)
+        if self.engine is not None:
+            self.engine.setVolume(value)
+
+    def _state_changed(self, state) -> None:
+        if self.speech_type is not None and state in (self.speech_type.State.Ready,
+                                                      self.speech_type.State.Error):
+            self._release()
+
+    def _release(self):
+        if not self.active:
+            return
+        self.active = False
+        chat, self.chat = self.chat, None
+        if self.wake_paused:
+            self.wake_paused = False
+            wake = getattr(self.app, "wake", None)
+            if wake is not None and not self.app._quitting:
+                wake.resume()
+        if chat is not None and chat.isVisible() and not self.app._quitting:
+            chat._resume_voice()
+
+    def stop(self) -> None:
+        if self.engine is not None and self.active:
+            self.engine.stop()
+        self._release()
+
+
+
 class NPCoreChatDialog(QDialog):
     def __init__(self, app):
         super().__init__(None)
@@ -9248,9 +9367,12 @@ class NPCoreChatDialog(QDialog):
         self.mic_button.clicked.connect(self.toggle_voice)
         self.send = QPushButton("Отправить")
         self.send.clicked.connect(self.submit)
+        self.stop_tts_button = QPushButton("🔇 Остановить речь")
+        self.stop_tts_button.clicked.connect(lambda: self.app.speech.stop())
         footer.addWidget(self.status)
         footer.addWidget(self.mic_button)
         footer.addWidget(self.send)
+        footer.addWidget(self.stop_tts_button)
         lay.addLayout(footer)
 
     def clear_chat(self):
@@ -9269,6 +9391,9 @@ class NPCoreChatDialog(QDialog):
         QTimer.singleShot(180, self._start_voice)
 
     def hideEvent(self, event):
+        talker = getattr(self.app, "speech", None)
+        if talker is not None and talker.chat is self:
+            talker.stop()
         self._voice_auto = False
         self.microphone.stop(cancel=True)
         self._voice_running = False
@@ -9295,7 +9420,8 @@ class NPCoreChatDialog(QDialog):
             self._start_voice()
 
     def _start_voice(self):
-        if not self.isVisible() or not self._voice_auto:
+        talker = getattr(self.app, "speech", None)
+        if not self.isVisible() or not self._voice_auto or getattr(talker, "active", False):
             return
         if self._voice_running or self._voice_request or self._voice_action or not self.send.isEnabled():
             return
@@ -9553,7 +9679,8 @@ class NPCoreChatDialog(QDialog):
         self._resume_voice()
 
     def _resume_voice(self):
-        if self._voice_auto and self.isVisible():
+        talker = getattr(self.app, "speech", None)
+        if self._voice_auto and self.isVisible() and not getattr(talker, "active", False):
             QTimer.singleShot(400, self._start_voice)
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
@@ -9704,6 +9831,9 @@ class NPCoreChatDialog(QDialog):
             and isinstance(incoming_focus.get("ids"), list)) else None
         self.history.append({"role": "assistant", "content": answer[:1400]})
         self.history = self.history[-10:]
+        talker = getattr(self.app, "speech", None)
+        if talker is not None:
+            talker.speak(answer, chat=self)
         sources = (data or {}).get("sources")
         if isinstance(sources, dict):
             labels = (("tasks", "задачи"), ("reminders", "напом."),
@@ -10465,6 +10595,7 @@ class NicholasApp(QObject):
         self._npcore_tasks: NPCoreTasksDialog | None = None
         self._handover_dialog: WorkstationHandoverDialog | None = None
         self.companion = NPCoreCompanion(self)
+        self.speech = NicholasSpeech(self)
         self.wake = NicholasWakeListener(self)
         self.wake.detected.connect(self._on_wake_detected)
         self.wake.notice.connect(self._on_wake_error)
@@ -10766,6 +10897,29 @@ class NicholasApp(QObject):
         wake_status.setEnabled(False)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
+        voice_menu = settings.addMenu("Голосовые ответы")
+        voice_toggle = voice_menu.addAction("Озвучивать ответы NPCore")
+        voice_toggle.setCheckable(True)
+        voice_toggle.setChecked(bool(st.get("tts_on", False)))
+        voice_toggle.toggled.connect(self._toggle_speech)
+        voice_menu.addAction("Остановить озвучивание", self.speech.stop)
+        voice_menu.addSeparator()
+        speed_menu = voice_menu.addMenu("Скорость")
+        speed_group = QActionGroup(speed_menu)
+        for rate, name in ((-0.25, "Медленно"), (0.0, "Обычно"), (0.25, "Быстро")):
+            option = speed_menu.addAction(name)
+            option.setCheckable(True)
+            option.setChecked(float(st.get("tts_rate", 0.0)) == rate)
+            option.triggered.connect(lambda checked=False, value=rate: self.speech.set_rate(value))
+            speed_group.addAction(option)
+        volume_menu = voice_menu.addMenu("Громкость")
+        volume_group = QActionGroup(volume_menu)
+        for volume, name in ((0.35, "Тихо"), (0.65, "Средне"), (1.0, "Громко")):
+            option = volume_menu.addAction(name)
+            option.setCheckable(True)
+            option.setChecked(abs(float(st.get("tts_volume", 0.8)) - volume) < 0.01)
+            option.triggered.connect(lambda checked=False, value=volume: self.speech.set_volume(value))
+            volume_group.addAction(option)
         social = behavior.addAction("Игра с курсором")
         social.setCheckable(True)
         social.setChecked(bool(st.get("social_gestures", True)))
@@ -11239,6 +11393,13 @@ class NicholasApp(QObject):
     def show_diagnostics(self) -> None:
         NicholasDiagnosticsDialog(self).exec()
 
+    def _toggle_speech(self, enabled: bool) -> None:
+        if not self.speech.enable(enabled):
+            russian_warning(None, "Озвучивание Николаса", self.speech.problem)
+            if self.tray is not None:
+                self.build_menu(self.tray_menu)
+
+
     def show_allowed_programs(self) -> None:
         NicholasAllowedProgramsDialog(self).exec()
 
@@ -11311,6 +11472,7 @@ class NicholasApp(QObject):
         if self._quitting:
             return
         self._quitting = True
+        self.speech.stop()
         self.wake.pause()
         if self.hotkey is not None:
             self.hotkey.close()
