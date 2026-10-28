@@ -8433,15 +8433,29 @@ NICHOLAS_VOSK_MIRRORS = (
 NICHOLAS_VOSK_SHA256 = "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4"
 
 
+def nicholas_wake_match(phrase: str):
+    if not isinstance(phrase, str) or len(phrase) > 500:
+        return None
+    normalized = phrase.casefold().replace("ё", "е")
+    exact = re.search(r"(?<!\w)николас(?!\w)", normalized)
+    if exact:
+        return exact
+    #НП: Варианты имени допускаются только в начале фразы с безопасной командой.
+    candidate = re.match(r"^\s*(?:эй[ ,!:.—-]+)?(?:никола|николай)[ ,!:.—-]+(.+)$", normalized)
+    if candidate:
+        command = candidate.group(1).strip()
+        action = parse_windows_pc_command(command)
+        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
+            return re.search(r"никола(?:й)?", normalized)
+    return None
+
+
 def contains_nicholas_wake(phrase: str) -> bool:
-    return bool(isinstance(phrase, str) and
-                re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е")))
+    return nicholas_wake_match(phrase) is not None
 
 
 def remaining_nicholas_command(phrase: str) -> str:
-    if not isinstance(phrase, str):
-        return ""
-    match = re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е"))
+    match = nicholas_wake_match(phrase)
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
 
 
@@ -8457,7 +8471,7 @@ def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
         if not isinstance(entry, dict):
             continue
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?")
-        if word != "николас":
+        if word not in ("николас", "никола", "николай"):
             continue
         timestamp = entry.get("end")
         if isinstance(timestamp, (int, float)) and math.isfinite(timestamp) and timestamp >= 0:
