@@ -81,6 +81,50 @@ class WindowsVoiceCommandTests(unittest.TestCase):
                      "выключи пк", "Выключи ноутбук.", "Николас, выключи комп пожалуйста"):
             self.assertEqual(self.parse(text), "shutdown", text)
 
+    def test_natural_variants_and_polite_wake_phrases(self):
+        expected = {
+            "Николас, выключи ПК": "shutdown",
+            "Николас, пожалуйста, выключи ПК": "shutdown",
+            "Эй Николас, выключи пэ ка": "shutdown",
+            "Слушай, Николас, выключи мой ноутбук": "shutdown",
+            "Николас, ты можешь выключить ПК?": "shutdown",
+            "Николас, не мог бы выключить компьютер?": "shutdown",
+            "Николас, выруби комп": "shutdown",
+            "заверши работу Windows": "shutdown",
+            "перезапусти пк": "restart",
+            "перезагрузи мой компьютер": "restart",
+            "заблокировать экран": "lock",
+            "переведи пк в спящий режим": "sleep",
+            "сделай звук громче": "volume_up",
+            "сделай потише": "volume_down",
+            "переключи беззвучный режим": "volume_toggle",
+            "покажи калькулятор": "calculator",
+            "запусти блокнот": "notepad",
+            "открой файловый менеджер": "explorer",
+            "покажи диспетчер задач": "taskmgr",
+            "сверни окна": "desktop",
+            "открой параметры системы": "settings",
+        }
+        for text, action in expected.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), action)
+
+    def test_variations_never_turn_questions_or_negations_into_commands(self):
+        for phrase in (
+            "Николас, не выключай ПК",
+            "Николас, не выключи компьютер",
+            "Николас, пожалуйста, расскажи как выключить ПК",
+            "Николас, ты можешь не выключать компьютер?",
+            "Николас, выключи ПК и удали файлы",
+            "Николас, выключи ПК а потом открой блокнот",
+            "Николас, выключи ПК /r",
+            "Николас, shutdown.exe /s",
+            "Выключи ПК через 20 минут",
+            "Прекрати отключать компьютер",
+        ):
+            with self.subTest(text=phrase):
+                self.assertIsNone(self.parse(phrase))
+
     def test_other_power_commands_and_windows_actions(self):
         expected = {
             "Николас, перезагрузи компьютер": "restart",
@@ -170,6 +214,70 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         self.assertEqual(FakeBox.calls, [])
         executor.assert_called_once_with("notepad")
         self.assertEqual(dlg.resumes, 1)
+
+    def _load_wake_method(self):
+        ns = dict(self.ns)
+        for name in ("remaining_nicholas_command",):
+            node = FUNCTIONS[name]
+            exec(compile(ast.fix_missing_locations(ast.Module(
+                body=[node], type_ignores=[])), "<wake-command>", "exec"), ns)
+        wake = APP_METHODS["_on_wake_detected"]
+        exec(compile(ast.fix_missing_locations(ast.Module(
+            body=[wake], type_ignores=[])), "<wake-command>", "exec"), ns)
+        return ns["_on_wake_detected"]
+
+    def test_wake_detected_executes_local_command_even_without_npcore_or_wav(self):
+        from types import SimpleNamespace
+        executor = Mock(side_effect=AssertionError("must not shut down without confirmation"))
+        handle = self._load_dialog_method(confirm=FakeBox.StandardButton.No, executor=executor)
+        dialog = FakeDialog()
+        dialog._handle_pc_command = lambda text, is_voice=False: handle(
+            dialog, text, is_voice=is_voice)
+        wake = Mock()
+        companion = Mock()
+        app = SimpleNamespace(
+            _quitting=False, state={"wake_by_name": True}, wake=wake,
+            rem=SimpleNamespace(connected=False), _npcore_chat=dialog,
+            open_npcore_chat=Mock(), companion=companion,
+        )
+        self._load_wake_method()(app, b"", "Николас, выключи ПК")
+        app.open_npcore_chat.assert_called_once_with()
+        wake.pause.assert_called_once_with()
+        wake._reset_failures.assert_called_once_with()
+        self.assertEqual(len(FakeBox.calls), 1)
+        self.assertIn("отменена", dialog.status.values[-1])
+        executor.assert_not_called()
+        companion.voice.assert_not_called()
+
+    def test_unrelated_wake_phrase_still_uses_server_with_valid_wav(self):
+        from types import SimpleNamespace
+        dialog = FakeDialog()
+        dialog._handle_pc_command = Mock(return_value=False)
+        companion = Mock()
+        app = SimpleNamespace(
+            _quitting=False, state={"wake_by_name": True}, wake=Mock(),
+            rem=SimpleNamespace(connected=True), _npcore_chat=dialog,
+            open_npcore_chat=Mock(), companion=companion,
+        )
+        self._load_wake_method()(app, b"audio-after-name", "Николас, какие планы на сегодня")
+        dialog._handle_pc_command.assert_called_once_with(
+            "какие планы на сегодня", is_voice=True)
+        self.assertTrue(dialog._voice_request)
+        companion.voice.assert_called_once_with(b"audio-after-name")
+
+    def test_wake_nonlocal_phrase_never_uploads_untrimmed_audio(self):
+        from types import SimpleNamespace
+        dialog = FakeDialog()
+        dialog._handle_pc_command = Mock(return_value=False)
+        companion = Mock()
+        app = SimpleNamespace(
+            _quitting=False, state={"wake_by_name": True}, wake=Mock(),
+            rem=SimpleNamespace(connected=True), _npcore_chat=dialog,
+            open_npcore_chat=Mock(), companion=companion,
+        )
+        self._load_wake_method()(app, b"", "Николас, какие планы на сегодня")
+        companion.voice.assert_not_called()
+        self.assertFalse(dialog._voice_request)
 
     def test_local_actions_are_handled_before_npcore_chat_or_voice_intents(self):
         voice = ast.unparse(DIALOG_METHODS["voice_result"])
