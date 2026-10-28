@@ -9727,7 +9727,7 @@ class NPCoreChatDialog(QDialog):
         completed = False
         try:
             question = WINDOWS_PC_CONFIRM.get(action)
-            if action_override is not None:
+            if action_override is not None and action not in ("calculator", "notepad", "explorer", "taskmgr"):
                 label = WINDOWS_PC_TITLES[action]
                 extra = question[1] if question is not None else "Это действие запрошено через понимание свободной речи."
                 question = ("Подтверждение команды Николаса",
