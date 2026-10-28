@@ -24,5 +24,7 @@ jobs:
         run: python -m py_compile Nicholas.py
       - name: Test chat, tasks and GitHub updater
         run: python -m unittest discover -s tests -p "test_nicholas_*.py" -v
+      - name: Test continuous voice session
+        run: python -m unittest test_voice_session -v
       - name: Test Portable builder
         run: python -m unittest discover -s tests -p "test_build_portable.py" -v
