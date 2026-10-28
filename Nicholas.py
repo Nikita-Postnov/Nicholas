@@ -16,7 +16,7 @@ Nicholas.py — Николас, офисный питомец на рабоче�
 Одевается по погоде (зонт, шарф, шапка, рубашка в жару); после 23:00 — худи и тапочки,
 говорит тише, зевает и мягко отправляет спать.
 
-Связи (меню → «Напоминания из бота», «LaptopCare»):
+Связи (меню → «NPCore → Подключение и напоминания», «LaptopCare»):
   • напоминания из бота — Mini App → Напоминания → «Николас на компьютере» → код; в нужную
     минуту он приносит записку, щелчок по облачку — «Готово» в боте, правой — скрыть;
   • запись в бота с рабочего стола — Ctrl+Alt+N, меню «Записать в NPCore…» или текст, брошенный
@@ -139,7 +139,7 @@ def fetch_nicholas_github_source() -> bytes:
     #НП: На компьютере нужен только ключ привязки NPCore, без GitHub CLI и PAT.
     link = load_link()
     if not link:
-        raise RuntimeError("Подключи Николаса к NPCore через меню «Напоминания из бота».")
+        raise RuntimeError("Подключи Николаса к NPCore через меню «NPCore → Подключение и напоминания».")
     server, token = link
     try:
         data = http_json("GET", server + "/api/desk/nicholas/update", token=token, timeout=35)
@@ -9482,7 +9482,7 @@ class NicholasApp(QObject):
 
     def quick_submit(self, text: str, mode: str = "auto") -> bool:
         if not self.rem.quick(text, mode):
-            self.pet.say("status", force=True, report="Сначала подключи меня к NPCore — меню «Напоминания из бота».")
+            self.pet.say("status", force=True, report="Сначала подключи меня к NPCore — меню «NPCore → Подключение и напоминания».")
             return False
         pet = self.pet
         if not (pet.airborne or pet.dragging or pet.activity in MOVING or pet.activity in ("sleep", "nap_desk")):
@@ -9538,7 +9538,7 @@ class NicholasApp(QObject):
         if err:
             kind, reason = err
             if kind == "auth":
-                text = "Бот меня больше не пускает — подключи заново в меню «Напоминания из бота»."
+                text = "Бот меня больше не пускает — подключи заново в меню «NPCore → Подключение и напоминания»."
             else:
                 text = f"Не записал: {reason}. Щёлкни по облачку — попробую ещё раз."
             if pet.activity == "think":
@@ -9587,7 +9587,7 @@ class NicholasApp(QObject):
         self._set("weather_src", "auto")
         if not self.rem.connected and not self.state.get("weather_city"):
             self.pet.say("status", force=True, report="Погоду дома беру из NPCore — подключи меня в меню "
-                                                        "«Напоминания из бота», или укажи город.")
+                                                        "«NPCore → Подключение и напоминания», или укажи город.")
         self.weather.poll()
 
     def ask_weather_city(self) -> None:
