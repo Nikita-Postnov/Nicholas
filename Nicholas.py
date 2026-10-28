@@ -3599,6 +3599,73 @@ def bubble_content_width(text_width: float, footer_width: float, scale: float,
     return max(16.0, min(wanted, 230.0 * scale, screen_width - 48.0))
 
 
+def bubble_position_outside_menu(
+    x: float, y: float, side: str, hx: float, head_mid: float,
+    width: float, height: float, tail: float, scale: float,
+    screen: tuple[float, float, float, float],
+    menu: tuple[float, float, float, float],
+) -> tuple[float, float, str] | None:
+    """Переставляет облачко на свободную сторону меню, не выходя за края экрана."""
+    sl, st, sr, sb = screen
+    ml, mt, mr, mb = menu
+    margin, gap = 4.0, 8.0
+
+    def window_box(candidate: tuple[float, float, str]):
+        bx, by, direction = candidate
+        if direction == "down":
+            return bx, by, bx + width + 2, by + height + tail + 2
+        if direction == "left":
+            return bx - tail, by, bx + width + 2, by + height + 2
+        return bx, by, bx + width + tail + 2, by + height + 2
+
+    def valid(candidate: tuple[float, float, str]) -> bool:
+        left, top, right, bottom = window_box(candidate)
+        if left < sl + margin or top < st + margin:
+            return False
+        if right > sr - margin or bottom > sb - margin:
+            return False
+        return right <= ml - gap or left >= mr + gap or bottom <= mt - gap or top >= mb + gap
+
+    original = (x, y, side)
+    if valid(original):
+        return original
+
+    win_w, win_h = width + tail + 2, height + 2
+    if win_w > sr - sl - 2 * margin or win_h > sb - st - 2 * margin:
+        return None
+
+    preferred = ("right", "left") if (ml + mr) / 2 >= hx else ("left", "right")
+    centered_y = max(st + margin, min(sb - margin - win_h, head_mid - height / 2))
+    candidates = []
+
+    for direction in preferred:
+        if direction == "right":
+            natural_x = hx - 26 * scale - tail - width
+        else:
+            natural_x = hx + 26 * scale + tail
+        win_left = natural_x if direction == "right" else natural_x - tail
+        win_left = max(sl + margin, min(sr - margin - win_w, win_left))
+        body_x = win_left if direction == "right" else win_left + tail
+        candidates.append((body_x, centered_y, direction))
+
+    # Если меню широкое, свободное место может быть только за его дальним краем.
+    for direction in preferred:
+        win_left = ml - gap - win_w if direction == "right" else mr + gap
+        body_x = win_left if direction == "right" else win_left + tail
+        candidates.append((body_x, centered_y, direction))
+
+    # Над/под меню пробуем только после горизонтальных вариантов.
+    for direction in preferred:
+        bx = candidates[preferred.index(direction)][0]
+        for by in (mt - gap - win_h, mb + gap):
+            candidates.append((bx, by, direction))
+
+    for candidate in candidates:
+        if valid(candidate):
+            return candidate
+    return None
+
+
 class BubbleWin(QWidget):
     """Облачко с репликой — отдельное окошко: держится в пределах экрана,
     а если над головой нет места — встаёт сбоку."""
@@ -3621,7 +3688,8 @@ class BubbleWin(QWidget):
         self.footer, self.text_h, self.accent = "", 0.0, "#4ade80"
 
     def sync(self, text: str, alpha: float, hx: float, head_top: float, head_mid: float, s: float,
-             footer: str = "", accent: str = "#4ade80", quiet: bool = False) -> None:
+             footer: str = "", accent: str = "#4ade80", quiet: bool = False,
+             avoid_rect: QRectF | None = None) -> None:
         if not text or alpha <= 0.01:
             if self.isVisible():
                 self.hide()
@@ -3659,6 +3727,16 @@ class BubbleWin(QWidget):
                 side, x = "right", hx - 26 * s - T - w
             y = max(geo.top() + m, min(geo.bottom() - m - h, head_mid - h / 2))
         x = max(geo.left() + m, min(geo.right() - m - w, x))
+        if avoid_rect is not None and not avoid_rect.isEmpty():
+            placement = bubble_position_outside_menu(
+                x, y, side, hx, head_mid, w, h, T, s,
+                (geo.left(), geo.top(), geo.right(), geo.bottom()),
+                (avoid_rect.left(), avoid_rect.top(), avoid_rect.right(), avoid_rect.bottom()),
+            )
+            if placement is None:
+                self.hide()
+                return
+            x, y, side = placement
         if side == "down":
             win = QRectF(x, y, w + 2, h + T + 2)
             self.body = QRectF(1, 1, w, h)
@@ -4304,6 +4382,7 @@ class Pet(QWidget):
         self.away_since: float | None = None
         self.greeted = False
         self.hidden_by_fullscreen = False
+        self.active_menu: QMenu | None = None
         self.menu_open = False
         self.cursor_near_since: float | None = None
         self._last_cursor = cursor_pos()
@@ -5138,9 +5217,11 @@ class Pet(QWidget):
     def window_menu(self, pos: QPoint) -> None:
         menu = self.parent_app.build_menu()
         self.menu_open = True
+        self.active_menu = menu
         try:
             menu.exec(pos)
         finally:
+            self.active_menu = None
             self.menu_open = False
 
     # ── кадры ────────────────────────────────────────────────────────────
@@ -5211,8 +5292,13 @@ class Pet(QWidget):
         footer = self.notice.get("footer", "") if live else ""
         accent = "#fbbf24" if live and self.notice["kind"] == "reminder" else "#4ade80"   # записка — жёлтая
         turn = pose.turn if pose.turn is not None else pose.facing
+        menu = self.active_menu if self.menu_open else None
+        if menu is None and getattr(self.parent_app, "tray_menu", None) is not None:
+            menu = self.parent_app.tray_menu
+        avoid_rect = QRectF(menu.geometry()) if menu is not None and menu.isVisible() else None
         self.bubble_win.sync(text, alpha, self.px + turn * 4 * s, top, self.py + (-108 + lift) * s, s,
-                             footer, accent, quiet=bool(self.look_cfg.get("night")) and not live)
+                             footer, accent, quiet=bool(self.look_cfg.get("night")) and not live,
+                             avoid_rect=avoid_rect)
 
     def _swing(self, dt_: float) -> None:
         vx = 0.0
