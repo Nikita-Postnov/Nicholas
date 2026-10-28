@@ -11294,7 +11294,8 @@ class NicholasApp(QObject):
         if pet is not None:
             pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
-        if command and self._run_voice_macro(command):
+        macro_runner = getattr(self, "_run_voice_macro", None)
+        if command and callable(macro_runner) and macro_runner(command):
             self.wake.resume()
             return
         action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
