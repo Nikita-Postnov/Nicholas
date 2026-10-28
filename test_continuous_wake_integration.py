@@ -20,6 +20,12 @@ class ContinuousWakeIntegrationTests(unittest.TestCase):
         self.assertIn("heard_name or followup", source)
         self.assertIn("self.detected.emit(command_audio, phrase)", source)
 
+    def test_explicit_exit_is_checked_before_new_wake_detection(self):
+        listen = next(node for node in WAKE.body if isinstance(node, ast.FunctionDef) and node.name == "_listen")
+        source = ast.unparse(listen)
+        self.assertLess(source.index("exit_phrase in"), source.index("heard_name = contains_nicholas_wake(phrase)"))
+        self.assertIn("now < self.followup_deadline", source)
+
     def test_followup_uses_full_audio_and_still_supports_exit(self):
         listen = next(node for node in WAKE.body if isinstance(node, ast.FunctionDef) and node.name == "_listen")
         source = ast.unparse(listen)
