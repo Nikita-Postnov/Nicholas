@@ -9279,6 +9279,7 @@ class NPCoreChatDialog(QDialog):
         action = parse_windows_pc_command(text) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             return False
+        self._task_focus = None
         if self._voice_running:
             self.microphone.stop(cancel=True)
             self._voice_running = False
