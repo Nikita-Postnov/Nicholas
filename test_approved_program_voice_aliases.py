@@ -23,7 +23,7 @@ exec(compile(ast.Module(body=nodes, type_ignores=[]), "program_alias", "exec"), 
 class ApprovedProgramVoiceAliasesTests(unittest.TestCase):
     def test_russian_chrome_matches_approved_exe_alias(self):
         allowed = [{"name": "Google Chrome", "path": "C:\\Apps\\chrome.exe"}]
-        for command in ("Николас, открой гугл хром", "открой хром",
+        for command in ("Николас, открой гугл хром", "открой Google", "Николас, открой гугл", "открой хром",
                         "открыть Chrome", "запусти Google Chrome"):
             result = ns["allowed_program_for_phrase"](command, allowed)
             self.assertIsNotNone(result, command)
