@@ -49,6 +49,7 @@ class FakeDialog:
         self._voice_action = False
         self._voice_request = False
         self._voice_auto = False
+        self.history = []
         self.status = FakeWidget()
         self.transcript = FakeWidget()
         self.edit = FakeWidget()
