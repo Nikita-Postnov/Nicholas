@@ -10990,7 +10990,9 @@ class NicholasApp(QObject):
             return
         self.wake._reset_failures()
         self.wake.pause()
-        self.pet.start("wake_ack", 1.5)
+        pet = getattr(self, "pet", None)
+        if pet is not None:
+            pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
         action = parse_windows_pc_command(command) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
