@@ -1,0 +1,19 @@
+name: Nicholas diagnostics probes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  diagnostic-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Nicholas
+        run: python -m py_compile Nicholas.py
+      - name: Test diagnostic probes
+        run: python -m unittest -v test_diagnostics_probes.py
