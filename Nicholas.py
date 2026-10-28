@@ -8829,6 +8829,23 @@ WINDOWS_PC_TITLES = {
 }
 
 
+def is_npcore_task_followup(text: str, focus) -> bool:
+    """Уточнения о задачах всегда передаём в контекстный чат, а не в общий голосовой intent."""
+    if not isinstance(text, str) or not isinstance(focus, dict) or focus.get("kind") != "tasks":
+        return False
+    phrase = " ".join(text.casefold().replace("ё", "е").split())
+    if re.search(r"\bпросроченн\w*\b", phrase):
+        return True
+    if re.search(r"\b(?:перв\w*|втор\w*|треть\w*|трет\w*|четверт\w*|пят\w*|\d{1,2})\s+задач\w*\b", phrase):
+        return True
+    if re.search(r"\bнапомни\b.*\b(?:об\s+этом|про\s+это|об\s+этой\s+задаче)\b", phrase):
+        return True
+    return bool(focus.get("pending_day") and re.fullmatch(
+        r"\s*в\s+\d{1,2}(?::[0-5]\d)?(?:\s+(?:утра|дня|вечера|ночи))?[.!?]?\s*",
+        phrase,
+    ))
+
+
 def looks_like_windows_intent(text: str) -> bool:
     """Предфильтр возможного локального действия, без воздействия на обычный чат."""
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
@@ -8912,6 +8929,7 @@ class NPCoreChatDialog(QDialog):
         super().__init__(None)
         self.app = app
         self.history = []
+        self._task_focus = None
         self.microphone = NicholasMicrophone(self)
         self.microphone.finished.connect(self._voice_captured)
         self._voice_running = False
@@ -8959,6 +8977,7 @@ class NPCoreChatDialog(QDialog):
             return
         self.transcript.clear()
         self.history.clear()
+        self._task_focus = None
         self.status.setText("Чат очищен. Заметки, задачи и сообщения NPCore не удалены.")
 
     def showEvent(self, event):
@@ -9049,6 +9068,9 @@ class NPCoreChatDialog(QDialog):
             return
         self.edit.setPlainText(text)
         if self._handle_pc_command(text, is_voice=True):
+            return
+        if is_npcore_task_followup(text, self._task_focus):
+            self._send_chat(text)
             return
         action = data.get("action")
         if not isinstance(action, dict):
@@ -9372,7 +9394,7 @@ class NPCoreChatDialog(QDialog):
         self.edit.clear()
         self.send.setEnabled(False)
         self.status.setText("Николас думает…")
-        self.app.companion.chat(text, list(self.history))
+        self.app.companion.chat(text, list(self.history), self._task_focus)
         self.history.append({"role": "user", "content": text})
         self.history = self.history[-10:]
 
@@ -9389,6 +9411,11 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Пустой ответ ИИ")
             return
         self.transcript.appendPlainText("\nНиколас: " + format_nicholas_chat(answer))
+        incoming_focus = data.get("focus") if isinstance(data, dict) else None
+        self._task_focus = incoming_focus if (
+            isinstance(incoming_focus, dict)
+            and incoming_focus.get("kind") == "tasks"
+            and isinstance(incoming_focus.get("ids"), list)) else None
         self.history.append({"role": "assistant", "content": answer[:1400]})
         self.history = self.history[-10:]
         sources = (data or {}).get("sources")
@@ -9400,6 +9427,40 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Готов · " + ", ".join(summary))
         else:
             self.status.setText("Готов к следующему вопросу")
+        proposal = data.get("reminder_proposal") if isinstance(data, dict) else None
+        if isinstance(proposal, dict) and self._task_focus is not None:
+            rid = proposal.get("task_id")
+            desc = proposal.get("text")
+            due = proposal.get("at_ts")
+            if (type(rid) is int and rid == self._task_focus.get("selected")
+                    and type(due) is int and due > int(time.time()) + 60
+                    and isinstance(desc, str) and 0 < len(desc.strip()) <= 300):
+                when = dt.datetime.fromtimestamp(due, dt.timezone(dt.timedelta(hours=3)))
+                approval = QMessageBox.question(
+                    self, "Создать напоминание NPCore",
+                    f"Задача №{rid}: {desc}\n"
+                    f"Напомнить: {when.strftime('%d.%m.%Y %H:%M')} МСК\n\n"
+                    "Создать напоминание в NPCore?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                ) == QMessageBox.StandardButton.Yes
+                if approval:
+                    label = f"Напомнить о задаче №{rid}: {desc.strip()}"
+                    self._voice_quick_pending = (label, "auto")
+                    self._voice_action = True
+                    self.send.setEnabled(False)
+                    self.status.setText("Создаю подтверждённое напоминание…")
+                    if not self.app.rem.quick(
+                            label, "auto", items=[{"type": "reminder",
+                                                  "text": label, "at_ts": due}]):
+                        self._voice_quick_pending = None
+                        self._voice_action = False
+                        self.send.setEnabled(True)
+                        self.status.setText("Не удалось отправить напоминание")
+                    return
+                self.status.setText("Напоминание отменено — ничего не создано")
+                self._resume_voice()
+                return
         self._resume_voice()
 
 
@@ -9566,8 +9627,9 @@ class NPCoreCompanion(QObject):
     def done(self, task_id):
         self._run("done", "POST", f"/api/desk/todos/{task_id}/done", {})
 
-    def chat(self, text, history):
-        self._run("chat", "POST", "/api/desk/chat", {"text": text, "history": history})
+    def chat(self, text, history, focus=None):
+        self._run("chat", "POST", "/api/desk/chat",
+                  {"text": text, "history": history, "focus": focus})
 
     def windows_intent(self, text, history):
         self._run("windows_intent", "POST", "/api/desk/windows/interpret",
