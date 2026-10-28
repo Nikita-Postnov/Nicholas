@@ -142,6 +142,16 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         self.assertFalse(dlg._voice_action)
         self.assertEqual(FakeBox.calls[0][-1], FakeBox.StandardButton.No)
         self.assertIn("отменена", dlg.status.values[-1])
+        self.assertEqual(dlg.resumes, 1)
+
+    def test_failed_shutdown_resumes_listening(self):
+        executor = Mock(side_effect=OSError("Access denied"))
+        handler = self._load_dialog_method(confirm=FakeBox.StandardButton.Yes, executor=executor)
+        dlg = FakeDialog()
+        self.assertTrue(handler(dlg, "Николас, выключи компьютер", is_voice=True))
+        self.assertIn("Ошибка локальной команды", dlg.status.values[-1])
+        self.assertEqual(dlg.resumes, 1)
+        self.assertFalse(dlg._voice_action)
 
     def test_confirmed_shutdown_runs_whitelisted_action_only(self):
         executor = Mock(return_value="Выключение Windows запрошено")
