@@ -9353,7 +9353,8 @@ class NPCoreChatDialog(QDialog):
         text = pending["text"]
         if (not err and isinstance(data, dict) and data.get("ok") is True
                 and data.get("intent") == "windows"
-                and data.get("action") in WINDOWS_PC_TITLES):
+                and type(data.get("action")) is str
+                and data["action"] in WINDOWS_PC_TITLES):
             if self._handle_pc_command(
                     text, is_voice=pending["is_voice"],
                     action_override=data["action"]):
