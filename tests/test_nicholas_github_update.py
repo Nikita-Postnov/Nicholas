@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 SOURCE = (Path(__file__).resolve().parents[1] / "Nicholas.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
-NAMES = {"fetch_nicholas_github_source", "validate_nicholas_source", "stage_nicholas_update"}
+NAMES = {"fetch_nicholas_update_via_npcore", "validate_nicholas_source", "stage_nicholas_update"}
 NODES = [node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in NAMES]
 HELPER_NODE = next(
     node for node in TREE.body if isinstance(node, ast.Assign)
@@ -67,16 +67,16 @@ class NicholasUpdaterTests(unittest.TestCase):
             ) else None
         )
         ns["urllib"] = __import__("urllib")
-        self.assertEqual(ns["fetch_nicholas_github_source"](), blob)
+        self.assertEqual(ns["fetch_nicholas_update_via_npcore"](), blob)
         data["sha"] = "bad"
         with self.assertRaisesRegex(RuntimeError, "некорректный"):
-            ns["fetch_nicholas_github_source"]()
+            ns["fetch_nicholas_update_via_npcore"]()
 
     def test_download_requires_npcore_pairing(self):
         ns["load_link"] = lambda: None
         ns["urllib"] = __import__("urllib")
         with self.assertRaisesRegex(RuntimeError, "Подключи Николаса"):
-            ns["fetch_nicholas_github_source"]()
+            ns["fetch_nicholas_update_via_npcore"]()
 
     def test_stage_is_atomic_and_does_not_replace_original(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -85,6 +85,42 @@ class NicholasUpdaterTests(unittest.TestCase):
             pending = ns["stage_nicholas_update"](target, b"updated")
             self.assertEqual(target.read_text(encoding="utf-8"), "original")
             self.assertEqual(pending.read_bytes(), b"updated")
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_helper_cleans_pending_when_sha_is_wrong(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("original", encoding="utf-8")
+            pending = Path(temp) / ".Nicholas-update-test.tmp"
+            pending.write_text("partial", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), "0" * 64, sys.executable, "0"],
+                timeout=12, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(pending.exists())
+            self.assertEqual(target.read_text(encoding="utf-8"), "original")
+            self.assertFalse(list(Path(temp).glob("Nicholas.py.backup-*")))
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_helper_preserves_existing_backup_on_collision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("current-version", encoding="utf-8")
+            pending = Path(temp) / ".Nicholas-update-staged.tmp"
+            pending.write_text("new-version", encoding="utf-8")
+            backup = target.with_name(
+                target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
+            backup.write_text("stale-backup", encoding="utf-8")
+            digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), digest, sys.executable, "0"],
+                timeout=12, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(pending.exists())
+            self.assertEqual(target.read_text(encoding="utf-8"), "current-version")
+            self.assertEqual(backup.read_text(encoding="utf-8"), "stale-backup")
 
     @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
     def test_helper_creates_backup_and_restarts(self):
