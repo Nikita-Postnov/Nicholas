@@ -29,11 +29,21 @@ class CustomVoiceAliasTests(unittest.TestCase):
         self.assertEqual(normalize({"удали; файлы": "notepad", "a": "notepad", "сверни окно": "unknown"}), {})
         self.assertEqual(parse("открой калькулятор", {"открой калькулятор": "notepad"}), "calculator")
 
+    def test_single_alias_removal_requires_confirmation(self):
+        app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
+        remove = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "_remove_voice_alias")
+        source = ast.unparse(remove)
+        self.assertIn("russian_question", source)
+        self.assertIn("aliases.pop(phrase)", source)
+        self.assertIn('self._set(\'voice_aliases\', aliases)', source)
+        self.assertIn("StandardButton.No", source)
+
     def test_settings_entrypoints_exist(self):
         app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
         names = {m.name for m in app.body if isinstance(m, ast.FunctionDef)}
         self.assertIn("_add_voice_alias", names)
         self.assertIn("_clear_voice_aliases", names)
+        self.assertIn("_remove_voice_alias", names)
 
 
 if __name__ == "__main__":
