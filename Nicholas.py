@@ -48,7 +48,6 @@ import json
 import logging
 import math
 import os
-import html
 import random
 import re
 import shutil
@@ -71,7 +70,7 @@ try:
                                QPolygonF, QTransform)
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (QApplication, QDialog, QGridLayout, QHBoxLayout, QInputDialog,
-                                   QCheckBox, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QTextBrowser, QProgressBar, QPushButton, QSystemTrayIcon,
+                                   QCheckBox, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSystemTrayIcon,
                                    QVBoxLayout, QWidget)
 except ImportError:
     _py = os.path.join(os.path.dirname(sys.executable), "python.exe")
@@ -4131,6 +4130,7 @@ class Pet(QWidget):
         self.walk_phase = 0.0
         self.moving = False
         self.dragging = False
+        self._pressed_palm = False
         self.press_pos: QPointF | None = None
         self.drag_hist: deque = deque(maxlen=6)
         self.swing = self.swing_v = 0.0
@@ -4920,6 +4920,9 @@ class Pet(QWidget):
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.MouseButton.LeftButton:
             self.press_pos = e.globalPosition()
+            px, py = self._palm_on_screen()
+            self._pressed_palm = (self.activity in ("high_five_offer", "wave", "handshake_offer")
+                                  and math.hypot(self.press_pos.x() - px, self.press_pos.y() - py) <= 26 * self.s)
             self.drag_hist.clear()
         elif e.button() == Qt.MouseButton.RightButton:
             self.window_menu(e.globalPosition().toPoint())
@@ -4928,6 +4931,9 @@ class Pet(QWidget):
         if self.press_pos is None:
             return
         g = e.globalPosition()
+        if self._pressed_palm and (g - self.press_pos).manhattanLength() <= 40 * self.s:
+            return
+        self._pressed_palm = False
         if not self.dragging and (g - self.press_pos).manhattanLength() > 6:
             self.dragging = True
             self.airborne = False
@@ -4960,13 +4966,16 @@ class Pet(QWidget):
         elif self.press_pos is not None:
             pos = e.globalPosition()
             px, py = self._palm_on_screen()
-            on_palm = math.hypot(pos.x() - px, pos.y() - py) <= 30 * self.s
-            if self.st.get("social_gestures", True) and on_palm and self.activity in ("wave", "high_five_offer"):
+            on_palm = math.hypot(pos.x() - px, pos.y() - py) <= 26 * self.s
+            if self.activity == "high_five_offer" and (on_palm or self._pressed_palm):
                 self.give_five()
-            elif self.st.get("social_gestures", True) and on_palm and self.activity == "handshake_offer":
+            elif self.st.get("social_gestures", True) and on_palm and self.activity == "wave":
+                self.give_five()
+            elif self.st.get("social_gestures", True) and (on_palm or self._pressed_palm) and self.activity == "handshake_offer":
                 self.shake_hands()
             else:
                 self.on_pet()
+        self._pressed_palm = False
         self.press_pos = None
 
     def dragEnterEvent(self, e) -> None:
@@ -5281,7 +5290,7 @@ class Pet(QWidget):
                 self._startle_dir = 1 if cur.x() > self.px else -1
                 if random.random() < 0.35:
                     self.say("startle")
-        if not self.st.get("social_gestures", True):
+        if not self.st.get("social_gestures", True) and self.activity != "high_five_offer":
             self._hover_palm_at = None
             return
         if self.dragging or self.airborne or self.activity in MOVING or self.activity in ("sleep", "nap_desk"):
@@ -8142,12 +8151,47 @@ def parse_delete_command(text):
         result["list_id"] = list_id
     return result
 
-def _chat_answer_html(value: str) -> str:
-    """Render untrusted Markdown with readable headings, lists and tables."""
-    from PySide6.QtGui import QTextDocument
-    document = QTextDocument()
-    document.setMarkdown(str(value)[:16000])
-    return document.toHtml()
+def format_nicholas_chat(text: str) -> str:
+    """Представить ответ ИИ как читаемый текст, в том числе Markdown-таблицы."""
+    import re as _re
+
+    def plain(value):
+        value = _re.sub(r"\*\*(.*?)\*\*", r"\1", value)
+        value = _re.sub(r"(?<!\*)`([^`]+)`", r"\1", value)
+        return value.strip()
+
+    def cells(line):
+        return [plain(p) for p in line.strip().strip("|").split("|")]
+
+    def separator(line):
+        return bool(_re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", line))
+
+    lines = text.splitlines()
+    rendered = []
+    i = 0
+    while i < len(lines):
+        if i + 1 < len(lines) and "|" in lines[i] and separator(lines[i + 1]):
+            headers = cells(lines[i])
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip().startswith("|"):
+                values = cells(lines[i])
+                if len(values) != len(headers):
+                    rendered.append(plain(lines[i]))
+                    i += 1
+                    continue
+                rendered.append("")
+                first = values[0].lstrip("#№ ")
+                rendered.append(("№" + first) if headers[0].casefold() in ("id", "№", "номер") and first.isdecimal() else (headers[0] + ": " + values[0]))
+                for label, value in zip(headers[1:], values[1:]):
+                    if value:
+                        rendered.append(label + ": " + value)
+                i += 1
+            continue
+        line = lines[i]
+        line = _re.sub(r"^\s*#{1,6}\s+", "", line)
+        rendered.append(plain(line))
+        i += 1
+    return "\n".join(rendered).strip()
 
 
 class NPCoreChatDialog(QDialog):
@@ -8164,26 +8208,24 @@ class NPCoreChatDialog(QDialog):
         self._voice_quick_pending = None
         self._record_pending = None
         self.setWindowTitle("Разговор с Николасом · NPCore")
-        self.resize(540, 505)
-        self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:8px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
+        self.resize(680, 580)
+        self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
         lay = QVBoxLayout(self)
-        self.transcript = QTextBrowser()
-        self.transcript.setOpenExternalLinks(False)
+        self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
         self.transcript.setPlainText("Николас: Привет! Я могу рассказать о твоих задачах, напоминаниях, заметках и общих списках NPCore. Спроси о любой записи по названию или номеру. Для изменяющих команд я попрошу подтверждение.")
-        self.transcript.setStyleSheet("QTextBrowser { background:#161b22; color:#e6edf3; border:1px solid #56606e; padding:8px; }")
         self.edit = QPlainTextEdit()
         self.edit.setPlaceholderText("Говори в микрофон или напиши вопрос. Например: какие задачи на сегодня?")
         self.edit.setMaximumHeight(95)
         lay.addWidget(self.transcript)
-        clear_row = QHBoxLayout()
-        self.clear_chat_button = QPushButton("Очистить экран")
-        self.clear_chat_button.setToolTip("Очищает видимые сообщения, не удаляя записи NPCore")
-        self.clear_chat_button.clicked.connect(self.clear_chat_view)
-        clear_row.addStretch()
-        clear_row.addWidget(self.clear_chat_button)
-        lay.addLayout(clear_row)
         lay.addWidget(self.edit)
+        toolbar = QHBoxLayout()
+        toolbar.addStretch(1)
+        self.clear_chat_button = QPushButton("Очистить чат")
+        self.clear_chat_button.setToolTip("Очистить видимую переписку и контекст диалога. Записи NPCore не удаляются.")
+        self.clear_chat_button.clicked.connect(self.clear_chat)
+        toolbar.addWidget(self.clear_chat_button)
+        lay.addLayout(toolbar)
         footer = QHBoxLayout()
         self.status = QLabel("Голос: при открытии включается микрофон · запись отправляется в NPCore")
         self.status.setWordWrap(True)
@@ -8197,12 +8239,10 @@ class NPCoreChatDialog(QDialog):
         footer.addWidget(self.send)
         lay.addLayout(footer)
 
-    def clear_chat_view(self):
+    def clear_chat(self):
         self.transcript.clear()
-        self.status.setText("Экран очищен. Записи NPCore не затронуты.")
-
-    def _append_plain(self, text):
-        self.transcript.append(html.escape(text).replace("\n", "<br>"))
+        self.history.clear()
+        self.status.setText("Чат очищен. Заметки, задачи и сообщения NPCore не удалены.")
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -8316,7 +8356,7 @@ class NPCoreChatDialog(QDialog):
         self._record_pending = {"operation": operation, "phrase": text, "voice": is_voice}
         self._voice_action = True
         self.send.setEnabled(False)
-        self._append_plain("\nТы" + (" (голос)" if is_voice else "") + ": " + text)
+        self.transcript.appendPlainText("\nТы" + (" (голос)" if is_voice else "") + ": " + text)
         self.edit.clear()
         self.status.setText("Проверяю запись в NPCore перед удалением…")
         self.app.companion.record_preview(operation)
@@ -8330,18 +8370,18 @@ class NPCoreChatDialog(QDialog):
             return
         if err or not isinstance(data, dict) or not data.get("ok"):
             message = str(err[1] if err else (data or {}).get("error") or "сервер не подтвердил запись")
-            self._append_plain("\nНиколас: Не удалось найти запись: " + message)
+            self.transcript.appendPlainText("\nНиколас: Не удалось найти запись: " + message)
             self.status.setText("Удаление не выполнено: " + message)
             self._finish_record_delete()
             return
         operation = pending["operation"]
         if data.get("section") != operation.get("section") or data.get("id") != operation.get("id"):
-            self._append_plain("\nНиколас: Сервер вернул другую запись. Удаление отменено.")
+            self.transcript.appendPlainText("\nНиколас: Сервер вернул другую запись. Удаление отменено.")
             self.status.setText("Удаление отменено: номер или раздел не совпадает")
             self._finish_record_delete()
             return
         if operation.get("section") == "shared" and data.get("list_id") != operation.get("list_id"):
-            self._append_plain("\nНиколас: Сервер вернул другой общий список. Удаление отменено.")
+            self.transcript.appendPlainText("\nНиколас: Сервер вернул другой общий список. Удаление отменено.")
             self._finish_record_delete()
             return
         token = data.get("confirm_token")
@@ -8363,7 +8403,7 @@ class NPCoreChatDialog(QDialog):
                   QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
         if not approved:
             self.status.setText("Удаление отменено — запись сохранена")
-            self._append_plain("\nНиколас: Удаление отменено. Запись не изменена.")
+            self.transcript.appendPlainText("\nНиколас: Удаление отменено. Запись не изменена.")
             self._finish_record_delete()
             return
         pending["title"] = target
@@ -8380,16 +8420,16 @@ class NPCoreChatDialog(QDialog):
         if err or not isinstance(data, dict) or data.get("ok") is not True:
             message = str(err[1] if err else (data or {}).get("error") or "сервер не подтвердил удаление")
             self.status.setText("Удаление не выполнено: " + message)
-            self._append_plain("\nНиколас: Не удалось удалить запись: " + message)
+            self.transcript.appendPlainText("\nНиколас: Не удалось удалить запись: " + message)
         else:
             op = pending["operation"]
             if data.get("id") != op["id"] or data.get("section") != op["section"]:
                 self.status.setText("Ошибка: сервер подтвердил другой объект")
-                self._append_plain("\nНиколас: Не удалось проверить результат. Проверь записи в NPCore.")
+                self.transcript.appendPlainText("\nНиколас: Не удалось проверить результат. Проверь записи в NPCore.")
             else:
                 target = str(pending.get("title") or "Запись №" + str(op["id"]))
                 self.status.setText("Удаление подтверждено сервером NPCore")
-                self._append_plain("\nНиколас: Удалено: " + target)
+                self.transcript.appendPlainText("\nНиколас: Удалено: " + target)
         self._finish_record_delete()
 
     def _finish_record_delete(self):
@@ -8412,7 +8452,7 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Команда отменена — записи не изменены")
             self._resume_voice()
             return
-        self._append_plain("\nТы (голос): " + self.edit.toPlainText().strip())
+        self.transcript.appendPlainText("\nТы (голос): " + self.edit.toPlainText().strip())
         self.edit.clear()
         if kind == "task_create":
             self._voice_action = True
@@ -8447,7 +8487,7 @@ class NPCoreChatDialog(QDialog):
             else:
                 message = "Не удалось сохранить запись: " + str(err[1])
             self.status.setText(message)
-            self._append_plain("\nНиколас: " + message)
+            self.transcript.appendPlainText("\nНиколас: " + message)
             return
         rows = (data or {}).get("items") if isinstance(data, dict) else None
         items = [item for item in (rows or []) if isinstance(item, dict)]
@@ -8467,12 +8507,12 @@ class NPCoreChatDialog(QDialog):
             if errors:
                 message += "\nЧасть записей не создана: " + str(errors[0].get("error") or "ошибка")
             self.status.setText("Запись подтверждена сервером NPCore")
-            self._append_plain("\nНиколас: " + message)
+            self.transcript.appendPlainText("\nНиколас: " + message)
             self._resume_voice()
         else:
             problem = str(errors[0].get("error") or "сервер не подтвердил создание") if errors else "сервер не вернул результат"
             self.status.setText("Не удалось записать: " + problem)
-            self._append_plain("\nНиколас: Не удалось записать: " + problem)
+            self.transcript.appendPlainText("\nНиколас: Не удалось записать: " + problem)
 
     def voice_action_result(self, data, err):
         self._voice_action = False
@@ -8512,7 +8552,7 @@ class NPCoreChatDialog(QDialog):
         if self._voice_running:
             self.microphone.stop(cancel=True)
             self._voice_running = False
-        self._append_plain("\nТы: " + text)
+        self.transcript.appendPlainText("\nТы: " + text)
         self.edit.clear()
         self.send.setEnabled(False)
         self.status.setText("Николас думает…")
@@ -8526,14 +8566,13 @@ class NPCoreChatDialog(QDialog):
             return
         if err:
             self.status.setText("Ошибка: " + err[1])
-            self._append_plain("\nНиколас: Не удалось получить ответ сервера.")
+            self.transcript.appendPlainText("\nНиколас: Не удалось получить ответ сервера.")
             return
         answer = str((data or {}).get("content") or "").strip()
         if not answer:
             self.status.setText("Пустой ответ ИИ")
             return
-        self.transcript.append("<b>Николас:</b>")
-        self.transcript.append(_chat_answer_html(answer))
+        self.transcript.appendPlainText("\nНиколас: " + format_nicholas_chat(answer))
         self.history.append({"role": "assistant", "content": answer[:1400]})
         self.history = self.history[-10:]
         sources = (data or {}).get("sources")
