@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+import re
 
 
 @dataclass
@@ -48,5 +49,5 @@ class VoiceSession:
     def is_exit_phrase(phrase: str) -> bool:
         if not isinstance(phrase, str):
             return False
-        normalized = " ".join(phrase.casefold().replace("ё", "е").strip(" .,!?;:").split())
+        normalized = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
         return normalized in {"спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать"}
