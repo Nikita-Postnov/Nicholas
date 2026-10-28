@@ -35,8 +35,8 @@ class TestWakePrivacy(unittest.TestCase):
                               {"io": io, "wave": wave, "math": math})
         memory = io.BytesIO()
         self.rate = 16000
-        self.previous = b"\\x11\\x00" * self.rate
-        self.following = b"\\x33\\x00" * self.rate
+        self.previous = b"\x11\x00" * self.rate
+        self.following = b"\x33\x00" * self.rate
         with wave.open(memory, "wb") as dest:
             dest.setnchannels(1)
             dest.setsampwidth(2)
@@ -53,7 +53,7 @@ class TestWakePrivacy(unittest.TestCase):
         with wave.open(io.BytesIO(audio), "rb") as src:
             result = src.readframes(src.getnframes())
         self.assertEqual(result, self.following)
-        self.assertNotIn(b"\\x11\\x00" * 8, result)
+        self.assertNotIn(b"\x11\x00" * 8, result)
 
     def test_fallback_never_uploads_original_if_alignment_missing(self):
         for words in ([], [{"word": "николас"}],
