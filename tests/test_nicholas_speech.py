@@ -1,12 +1,13 @@
-"""Opt-in offline text-to-speech cannot record its own playback or run without permission."""
+"""Isolated opt-in Windows speech must not crash Nicholas or record its own playback."""
 import ast
+import base64
 from pathlib import Path
 import re
-import sys
-from types import ModuleType, SimpleNamespace
+import shutil
+import subprocess
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
-
+from unittest.mock import Mock
 
 SOURCE = (Path(__file__).resolve().parents[1] / "Nicholas.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
@@ -14,187 +15,107 @@ CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "
 CHAT = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "NPCoreChatDialog")
 APP = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
 
-
 class FakeQObject:
     def __init__(self, parent=None):
         self.parent = parent
 
-
-class FakeSignal:
+class FakeProcess:
     def __init__(self):
-        self.callback = None
-
-    def connect(self, callback):
-        self.callback = callback
-
-    def emit(self, value):
-        if self.callback:
-            self.callback(value)
-
-
-class FakeLocale:
-    class Language:
-        Russian = 1
-        English = 2
-
-    def __init__(self, language):
-        self._language = language
-
-    def language(self):
-        return self._language
-
-
-class FakeEngine:
-    class State:
-        Ready = "ready"
-        Error = "error"
-
-    allowed_engines = ["windows"]
-    locales = [FakeLocale(FakeLocale.Language.Russian)]
-    instances = []
-
-    @classmethod
-    def availableEngines(cls):
-        return cls.allowed_engines
-
-    def __init__(self, parent):
-        self.parent = parent
-        self.stateChanged = FakeSignal()
-        self.words = []
-        self.stopped = 0
-        self.speed = None
-        self.volume = None
-        self.locale = None
-        self.instances.append(self)
-
-    def state(self):
-        return self.State.Ready
-
-    def availableLocales(self):
-        return self.locales
-
-    def setLocale(self, locale):
-        self.locale = locale
-
-    def setRate(self, value):
-        self.speed = value
-
-    def setVolume(self, value):
-        self.volume = value
-
-    def say(self, text):
-        self.words.append(text)
-
-    def stop(self):
-        self.stopped += 1
-        self.stateChanged.emit(self.State.Ready)
-
-    def deleteLater(self):
-        pass
-
+        self.returncode = None
+        self.terminated = 0
+    def poll(self):
+        return self.returncode
+    def terminate(self):
+        self.terminated += 1
+        self.returncode = -15
 
 class SpeechTests(unittest.TestCase):
     def setUp(self):
-        FakeEngine.instances.clear()
-        FakeEngine.locales = [FakeLocale(FakeLocale.Language.Russian)]
-        FakeEngine.allowed_engines = ["windows"]
-        module = ModuleType("PySide6.QtTextToSpeech")
-        module.QTextToSpeech = FakeEngine
-        self.mock_pyside = ModuleType("PySide6")
-        self.patch = patch.dict(sys.modules, {
-            "PySide6": self.mock_pyside,
-            "PySide6.QtTextToSpeech": module,
-        })
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-        ns = {"QObject": FakeQObject, "QLocale": FakeLocale, "IS_WIN": True,
-              "re": re, "log": Mock()}
-        exec(compile(ast.fix_missing_locations(ast.Module(
-            body=[CLASS], type_ignores=[])), "<nicholas-speech>", "exec"), ns)
+        self.calls = []
+        self.processes = []
+        def launch(argv, **kwargs):
+            self.calls.append((argv, kwargs))
+            process = FakeProcess()
+            self.processes.append(process)
+            return process
+        self.which = lambda name: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        timer = SimpleNamespace(singleShot=Mock())
+        self.timer = timer
+        ns = {"QObject": FakeQObject, "IS_WIN": True, "shutil": SimpleNamespace(which=lambda name: self.which(name)),
+              "re": re, "base64": base64, "subprocess": SimpleNamespace(
+                  Popen=launch, DEVNULL=subprocess.DEVNULL),
+              "CREATE_NO_WINDOW": 0x08000000, "QTimer": timer, "log": Mock()}
+        exec(compile(ast.Module(body=[CLASS], type_ignores=[]), "<isolated-speech>", "exec"), ns)
         self.speech_cls = ns["NicholasSpeech"]
         state = {"tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8}
         self.app = SimpleNamespace(state=state, _quitting=False, wake=Mock())
         self.app._set = lambda key, value: state.__setitem__(key, value)
         self.app.wake.paused = False
 
-    def test_disabled_by_default_and_no_engine_or_side_effects(self):
+    def test_disabled_by_default(self):
         voice = self.speech_cls(self.app)
-        self.assertFalse(voice.speak("Это текст"))
-        self.assertFalse(FakeEngine.instances)
-        self.assertFalse(self.app.state["tts_on"])
+        self.assertFalse(voice.speak("Привет"))
+        self.assertEqual(self.calls, [])
 
-    def test_explicit_enable_uses_russian_locale_and_settings(self):
+    def test_enable_requires_windows_powershell(self):
         voice = self.speech_cls(self.app)
+        self.which = lambda name: None
+        self.assertFalse(voice.enable(True))
+        self.assertFalse(self.app.state["tts_on"])
+        self.assertIn("PowerShell", voice.problem)
+        self.which = lambda name: "powershell.exe"
         self.assertTrue(voice.enable(True))
-        self.assertTrue(self.app.state["tts_on"])
-        self.assertEqual(FakeEngine.instances[0].locale.language(),
-                         FakeLocale.Language.Russian)
-        self.assertEqual(FakeEngine.instances[0].volume, 0.8)
         voice.set_rate(0.25)
         voice.set_volume(0.35)
         self.assertEqual(self.app.state["tts_rate"], 0.25)
         self.assertEqual(self.app.state["tts_volume"], 0.35)
-        self.assertEqual((voice.engine.speed, voice.engine.volume), (0.25, 0.35))
+        self.assertEqual(self.calls, [])
 
-    def test_no_engine_or_russian_voice_remains_disabled(self):
-        FakeEngine.allowed_engines = []
-        voice = self.speech_cls(self.app)
-        self.assertFalse(voice.enable(True))
-        self.assertFalse(self.app.state["tts_on"])
-        self.assertIn("нет доступного движка", voice.problem)
-        FakeEngine.allowed_engines = ["windows"]
-        FakeEngine.locales = [FakeLocale(FakeLocale.Language.English)]
-        self.assertFalse(voice.enable(True))
-        self.assertIn("русский голос", voice.problem)
-        self.assertFalse(self.app.state["tts_on"])
-
-    def test_speech_stops_microphone_and_resumes_after_output(self):
+    def test_speech_runs_in_subprocess_and_resumes_chat(self):
         voice = self.speech_cls(self.app)
         voice.enable(True)
         mic = SimpleNamespace(stop=Mock())
         chat = SimpleNamespace(microphone=mic, _voice_running=True,
                                _resume_voice=Mock(), isVisible=lambda: True)
         self.assertTrue(voice.speak("**Привет**. У тебя 2 задачи.", chat=chat))
-        self.assertTrue(voice.active)
-        self.assertFalse(chat._voice_running)
         mic.stop.assert_called_once_with(cancel=True)
-        self.assertEqual(voice.engine.words, ["Привет . У тебя 2 задачи."])
-        chat._resume_voice.assert_not_called()
-        voice._state_changed(FakeEngine.State.Ready)
+        self.assertFalse(chat._voice_running)
+        argv, kwargs = self.calls[-1]
+        self.assertEqual(argv[0], "powershell.exe")
+        self.assertIn("-EncodedCommand", argv)
+        self.assertFalse(kwargs["shell"])
+        self.assertEqual(kwargs["creationflags"], 0x08000000)
+        script = base64.b64decode(argv[-1]).decode("utf-16-le")
+        self.assertIn("FromBase64String", script)
+        self.assertNotIn("Привет", script)
+        self.processes[-1].returncode = 0
+        voice._check_process()
         self.assertFalse(voice.active)
         chat._resume_voice.assert_called_once()
-        self.app.wake.pause.assert_not_called()
 
-    def test_stop_interrupts_and_disabled_audio_does_not_resume_recognition_twice(self):
+    def test_stop_and_background_wake_recovery(self):
         voice = self.speech_cls(self.app)
         voice.enable(True)
-        chat = SimpleNamespace(_voice_running=False, _resume_voice=Mock(),
-                               isVisible=lambda: True)
-        self.assertTrue(voice.speak("Тест", chat=chat))
+        self.assertTrue(voice.speak("Тест"))
+        self.app.wake.pause.assert_called_once()
         voice.stop()
         voice.stop()
+        self.assertEqual(self.processes[-1].terminated, 1)
+        self.app.wake.resume.assert_called_once()
         self.assertFalse(voice.active)
-        self.assertEqual(voice.engine.stopped, 1)
-        chat._resume_voice.assert_called_once()
         voice.enable(False)
-        self.assertFalse(voice.speak("Больше не говори"))
-        self.assertFalse(self.app.state["tts_on"])
+        self.assertFalse(voice.speak("Не озвучивать"))
 
-    def test_chat_and_settings_uses_speech_without_forcing_tts(self):
+    def test_chat_integration_and_opt_in_default(self):
         chat_source = ast.unparse(CHAT)
         app_source = ast.unparse(APP)
         self.assertIn("talker.speak(answer, chat=self)", chat_source)
-        self.assertIn("getattr(talker, 'active', False)", chat_source)
         self.assertIn("self.app.speech.stop()", chat_source)
-        self.assertIn("Голосовые ответы", app_source)
         self.assertIn("Озвучивать ответы NPCore", app_source)
-        self.assertIn("self.speech = NicholasSpeech(self)", app_source)
         defaults = next(n for n in TREE.body if isinstance(n, ast.Assign)
                         and any(isinstance(target, ast.Name) and target.id == "DEFAULT_STATE"
                                 for target in n.targets))
-        settings = ast.literal_eval(defaults.value)
-        self.assertIs(settings["tts_on"], False)
-
+        self.assertFalse(ast.literal_eval(defaults.value)["tts_on"])
 
 if __name__ == "__main__":
     unittest.main()
