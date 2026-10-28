@@ -10661,10 +10661,27 @@ def program_phrase_needs_configuration(text: str, entries) -> bool:
     name = requested_program_target(text)
     if name is None or allowed_program_for_phrase(text, entries) is not None:
         return False
-    return name in KNOWN_APP_NAMES or bool(re.search(
+    return normalized_program_voice_name(name) in KNOWN_APP_NAMES or name in KNOWN_APP_NAMES or bool(re.search(
         r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу|приложение)\s+",
         text.casefold().replace("ё", "е"),
     ))
+
+
+PROGRAM_VOICE_ALIASES = {
+    "google chrome": ("google chrome", "гугл хром", "хром", "chrome"),
+    "telegram": ("telegram", "телеграм"),
+    "microsoft edge": ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
+    "mozilla firefox": ("mozilla firefox", "firefox", "фаерфокс"),
+    "visual studio code": ("visual studio code", "vs code", "вс код"),
+}
+
+
+def normalized_program_voice_name(name: str) -> str:
+    normalized = " ".join(name.casefold().replace("ё", "е").split())
+    for canonical, variants in PROGRAM_VOICE_ALIASES.items():
+        if normalized in variants:
+            return canonical
+    return normalized
 
 
 def allowed_program_for_phrase(text, entries):
@@ -10680,7 +10697,7 @@ def allowed_program_for_phrase(text, entries):
         return None
     target = match.group(1).strip()
     for program in normalize_allowed_programs(entries):
-        if target == program["name"].casefold().replace("ё", "е"):
+        if normalized_program_voice_name(target) == normalized_program_voice_name(program["name"]):
             return program
     return None
 
