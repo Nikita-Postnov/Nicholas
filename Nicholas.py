@@ -9729,6 +9729,10 @@ class NPCoreChatDialog(QDialog):
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self) is not None:
                 return True
+            if program_phrase_needs_configuration(text, self.app.state.get("allowed_programs", [])):
+                self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
+                self.transcript.appendPlainText("\nНиколас: Для запуска этой программы один раз выбери её EXE в меню «Разрешённые программы».")
+                return True
             return False
         self._task_focus = None
         if self._voice_running:
@@ -10626,6 +10630,36 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
     return result
 
 
+#НП: Отделяем запросы на приложения от обычных вопросов NPCore.
+def requested_program_target(text: str) -> str | None:
+    if not isinstance(text, str) or not 0 < len(text) <= 130:
+        return None
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", "", phrase)
+    phrase = re.sub(r"[.!?]+$", "", phrase).strip()
+    match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?([а-яa-z0-9][а-яa-z0-9 ._-]{0,49})", phrase)
+    return " ".join(match.group(1).split()) if match else None
+
+
+KNOWN_APP_NAMES = frozenset((
+    "google chrome", "гугл хром", "хром", "chrome", "firefox",
+    "mozilla firefox", "edge", "microsoft edge", "telegram",
+    "телеграм", "discord", "дискорд", "visual studio code",
+    "vs code", "word", "excel", "paint", "spotify",
+))
+
+
+def program_phrase_needs_configuration(text: str, entries) -> bool:
+    name = requested_program_target(text)
+    if name is None or allowed_program_for_phrase(text, entries) is not None:
+        return False
+    return name in KNOWN_APP_NAMES or bool(re.search(
+        r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу|приложение)\s+",
+        text.casefold().replace("ё", "е"),
+    ))
+
+
 def allowed_program_for_phrase(text, entries):
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
@@ -10634,7 +10668,7 @@ def allowed_program_for_phrase(text, entries):
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;?]+", " ", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:открой|запусти)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?(.+)", phrase)
     if not match:
         return None
     target = match.group(1).strip()
