@@ -167,7 +167,8 @@ class WindowsVoiceCommandTests(unittest.TestCase):
 
     def _load_dialog_method(self, *, confirm, executor):
         ns = dict(self.ns)
-        ns.update({"QMessageBox": FakeBox, "execute_windows_pc_command": executor,
+        ns.update({"QMessageBox": FakeBox, "russian_question": FakeBox.question,
+                   "execute_windows_pc_command": executor,
                    "subprocess": __import__("subprocess")})
         FakeBox.answer = confirm
         FakeBox.calls = []
