@@ -8653,6 +8653,7 @@ class NicholasWakeListener(QObject):
             self.set_status("Нужна локальная модель")
             return
         if self.worker is not None and self.worker.is_alive():
+            QTimer.singleShot(250, self.refresh)
             return
         self.stop_event = threading.Event()
         stop = self.stop_event
