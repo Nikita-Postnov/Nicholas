@@ -10392,6 +10392,27 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
     ]
 
 
+def probe_nicholas_microphone_capture(recorder=None, *, duration=1.5) -> str:
+    """Проверяет открытие устройства и запуск записи. Записанный звук не сохраняет."""
+    if not IS_WIN:
+        return "Проверка захвата доступна только в Windows."
+    record = recorder or _nicholas_record_microphone
+    stop = threading.Event()
+    timer = threading.Timer(duration, stop.set)
+    timer.daemon = True
+    timer.start()
+    try:
+        record(stop)
+    except OSError:
+        return "Не удалось открыть микрофон или начать запись. Проверь разрешения Windows и другие приложения."
+    except Exception:
+        return "Ошибка пробной записи. Проверь устройство и настройки Windows."
+    finally:
+        stop.set()
+        timer.cancel()
+    return "Захват микрофона запущен успешно. Качество и разборчивость речи не проверялись."
+
+
 class NicholasDiagnosticsDialog(QDialog):
     probe_result = Signal(str, str)
     def __init__(self, app):
@@ -10400,6 +10421,7 @@ class NicholasDiagnosticsDialog(QDialog):
         self._probe_busy = set()
         self._probe_messages = {}
         self._probe_history = deque(maxlen=12)
+        self._resume_wake_after_mic_probe = False
         self.probe_result.connect(self._finish_probe)
         self.setWindowTitle("Николас · Диагностика")
         self.resize(670, 480)
@@ -10476,6 +10498,9 @@ class NicholasDiagnosticsDialog(QDialog):
         self._probe_busy.discard(name)
         self._probe_messages[name] = value
         self._probe_history.append(f"{dt.datetime.now():%H:%M:%S} — {name}: {value}")
+        if name == "Проверка микрофона" and self._resume_wake_after_mic_probe:
+            self._resume_wake_after_mic_probe = False
+            self.app.wake.resume()
         button = self.network_button if name == "Проверка NPCore" else self.mic_button
         button.setEnabled(True)
         self.refresh_report()
@@ -10504,13 +10529,22 @@ class NicholasDiagnosticsDialog(QDialog):
         self._start_probe("Проверка NPCore", probe)
 
     def check_microphone(self):
+        if "Проверка микрофона" in self._probe_busy:
+            return
+        if not IS_WIN:
+            self._start_probe("Проверка микрофона", probe_nicholas_microphone_capture)
+            return
+        self._resume_wake_after_mic_probe = not self.app.wake.paused
+        if self._resume_wake_after_mic_probe:
+            self.app.wake.pause()
+
         def probe():
-            if not IS_WIN:
-                return "Проверка устройств доступна только в Windows."
-            devices = ctypes.windll.winmm.waveInGetNumDevs()
-            if devices <= 0:
-                return "Windows не обнаружила устройства записи звука."
-            return f"Windows обнаружила устройств записи: {devices}. Это не проверка доступа или качества записи."
+            worker = self.app.wake.worker
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=3.0)
+                if worker.is_alive():
+                    return "Фоновое прослушивание ещё не остановлено. Повтори проверку."
+            return probe_nicholas_microphone_capture()
 
         self._start_probe("Проверка микрофона", probe)
 
