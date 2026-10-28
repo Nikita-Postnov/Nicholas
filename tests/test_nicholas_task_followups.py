@@ -140,6 +140,10 @@ class TaskFollowupClientTests(unittest.TestCase):
                              "reminder_proposal": proposal}, None)
                 dlg.app.rem.quick.assert_not_called()
 
+    def test_unrelated_local_windows_action_clears_task_reference(self):
+        source = ast.unparse(METHODS["_handle_pc_command"])
+        self.assertIn("self._task_focus = None", source)
+
     def test_chat_rpc_passes_focus_separately_from_history(self):
         method = unpack(next(x for x in COMPANION.body
                              if isinstance(x, ast.FunctionDef) and x.name == "chat"), {})
