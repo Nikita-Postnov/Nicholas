@@ -8647,6 +8647,113 @@ def format_nicholas_chat(text: str) -> str:
     return "\n".join(rendered).strip()
 
 
+#НП: Встроенные команды Windows распознаются строго по белому списку фраз.
+WINDOWS_PC_PHRASES = {
+    "shutdown": ("выключи комп", "выключи компьютер", "выключи пк", "выключи ноутбук",
+                 "заверши работу компьютера", "заверши работу пк", "выключить компьютер"),
+    "restart": ("перезагрузи комп", "перезагрузи компьютер", "перезагрузи пк",
+                "перезагрузи ноутбук", "перезагрузка компьютера"),
+    "lock": ("заблокируй комп", "заблокируй компьютер", "заблокируй пк",
+             "заблокируй экран", "заблокируй виндовс"),
+    "sleep": ("усыпи комп", "усыпи компьютер", "отправь компьютер спать",
+              "переведи компьютер в спящий режим", "спящий режим"),
+    "volume_up": ("сделай громче", "прибавь звук", "увеличь громкость", "прибавь громкость"),
+    "volume_down": ("сделай тише", "убавь звук", "уменьши громкость", "убавь громкость"),
+    "volume_toggle": ("переключи звук", "переключи режим без звука"),
+    "calculator": ("открой калькулятор", "запусти калькулятор"),
+    "notepad": ("открой блокнот", "запусти блокнот"),
+    "explorer": ("открой проводник", "запусти проводник"),
+    "taskmgr": ("открой диспетчер задач", "запусти диспетчер задач"),
+    "desktop": ("покажи рабочий стол", "сверни все окна"),
+    "settings": ("открой настройки виндовс", "открой настройки windows"),
+}
+WINDOWS_PC_CONFIRM = {
+    "shutdown": ("Выключение компьютера",
+                 "Выключить Windows сейчас? Сначала сохрани документы. "
+                 "Николас не будет принудительно закрывать приложения."),
+    "restart": ("Перезагрузка компьютера",
+                "Перезагрузить Windows сейчас? Сначала сохрани документы. "
+                "Николас не будет принудительно закрывать приложения."),
+    "sleep": ("Спящий режим", "Перевести компьютер в спящий режим сейчас?"),
+    "lock": ("Блокировка Windows", "Заблокировать компьютер сейчас?"),
+}
+WINDOWS_PC_TITLES = {
+    "shutdown": "Выключение Windows запрошено",
+    "restart": "Перезагрузка Windows запрошена",
+    "sleep": "Перевожу компьютер в спящий режим",
+    "lock": "Компьютер заблокирован",
+    "volume_up": "Сделал громче",
+    "volume_down": "Сделал тише",
+    "volume_toggle": "Переключил звук",
+    "calculator": "Открыл калькулятор",
+    "notepad": "Открыл блокнот",
+    "explorer": "Открыл проводник",
+    "taskmgr": "Открыл диспетчер задач",
+    "desktop": "Показал рабочий стол",
+    "settings": "Открыл настройки Windows",
+}
+
+
+def parse_windows_pc_command(text: str) -> str | None:
+    """Только точная команда: длинные/составные фразы не исполняются."""
+    if not isinstance(text, str) or len(text) > 130:
+        return None
+    phrase = re.sub(r"\s+", " ", text.strip().casefold().replace("ё", "е"))
+    phrase = re.sub(r"^николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:пожалуйста\s+)", "", phrase)
+    phrase = re.sub(r"\s+пожалуйста$", "", phrase)
+    phrase = phrase.strip(" \t\r\n.,!?:;—")
+    for action, variants in WINDOWS_PC_PHRASES.items():
+        if phrase in variants:
+            return action
+    return None
+
+
+def execute_windows_pc_command(action: str) -> str:
+    """Только фиксированные WinAPI-команды; произвольный код или shell не выполняются."""
+    if action not in WINDOWS_PC_TITLES:
+        raise ValueError("Неизвестная локальная команда")
+    if not IS_WIN:
+        raise RuntimeError("Управление компьютером доступно только в Windows")
+    if action in ("shutdown", "restart"):
+        command = ["shutdown.exe", "/s" if action == "shutdown" else "/r", "/t", "0"]
+        result = subprocess.run(command, shell=False, capture_output=True,
+                                timeout=12, creationflags=CREATE_NO_WINDOW)
+        if result.returncode:
+            msg = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
+            raise RuntimeError(msg[:280] or "Windows отклонила команду")
+    elif action == "lock":
+        if not ctypes.windll.user32.LockWorkStation():
+            raise OSError("Windows не удалось заблокировать")
+    elif action == "sleep":
+        if not ctypes.windll.powrprof.SetSuspendState(False, False, False):
+            raise OSError("Windows отклонила переход в спящий режим")
+    elif action in ("volume_up", "volume_down", "volume_toggle", "desktop"):
+        user32 = ctypes.windll.user32
+
+        def key(code: int, pressed: bool) -> None:
+            user32.keybd_event(code, 0, 0 if pressed else 2, 0)
+
+        if action == "desktop":
+            key(0x5B, True)
+            key(0x44, True)
+            key(0x44, False)
+            key(0x5B, False)
+        else:
+            code = {"volume_up": 0xAF, "volume_down": 0xAE, "volume_toggle": 0xAD}[action]
+            for _ in range(3 if action != "volume_toggle" else 1):
+                key(code, True)
+                key(code, False)
+    elif action == "settings":
+        os.startfile("ms-settings:")
+    else:
+        executable = {"calculator": "calc.exe", "notepad": "notepad.exe",
+                      "explorer": "explorer.exe", "taskmgr": "taskmgr.exe"}[action]
+        subprocess.Popen([executable], shell=False, close_fds=True,
+                         creationflags=CREATE_NO_WINDOW)
+    return WINDOWS_PC_TITLES[action]
+
+
 class NPCoreChatDialog(QDialog):
     def __init__(self, app):
         super().__init__(None)
@@ -8785,6 +8892,8 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Речь не распознана. Попробуй ещё раз.")
             return
         self.edit.setPlainText(text)
+        if self._handle_pc_command(text, is_voice=True):
+            return
         action = data.get("action")
         if not isinstance(action, dict):
             action = {"intent": "chat", "text": text}
@@ -8984,6 +9093,45 @@ class NPCoreChatDialog(QDialog):
         if self._voice_auto and self.isVisible():
             QTimer.singleShot(400, self._start_voice)
 
+    def _handle_pc_command(self, text: str, *, is_voice: bool = False) -> bool:
+        action = parse_windows_pc_command(text)
+        if action is None:
+            return False
+        if self._voice_running:
+            self.microphone.stop(cancel=True)
+            self._voice_running = False
+        self._voice_action = True
+        try:
+            question = WINDOWS_PC_CONFIRM.get(action)
+            if question is not None:
+                title, message = question
+                approved = QMessageBox.question(
+                    self, title, message,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                ) == QMessageBox.StandardButton.Yes
+                if not approved:
+                    self.status.setText("Локальная команда Windows отменена")
+                    self.transcript.appendPlainText("\nНиколас: Команду отменил, компьютер не изменён.")
+                    self.edit.clear()
+                    return True
+            try:
+                outcome = execute_windows_pc_command(action)
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                self.status.setText("Ошибка локальной команды: " + str(exc)[:220])
+                self.transcript.appendPlainText("\nНиколас: Не удалось выполнить: " + str(exc)[:280])
+                return True
+            self.transcript.appendPlainText(
+                "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                + "\nНиколас: " + outcome)
+            self.status.setText(outcome)
+            self.edit.clear()
+            return True
+        finally:
+            self._voice_action = False
+            if action not in ("shutdown", "restart", "lock", "sleep"):
+                self._resume_voice()
+
     def submit(self):
         text = self.edit.toPlainText().strip()
         if self._voice_quick_pending is not None:
@@ -8994,6 +9142,8 @@ class NPCoreChatDialog(QDialog):
             return
         if not text:
             self.status.setText("Сначала скажи фразу в микрофон или напиши её в поле ввода")
+            return
+        if self._handle_pc_command(text, is_voice=False):
             return
         if not self.app.rem.connected:
             self.status.setText("Подключи Николаса к NPCore")
@@ -9502,6 +9652,8 @@ class NicholasApp(QObject):
         actions.addAction("🕺  Станцуй!", pet.dance)
         actions.addAction("👋  Позвать к курсору", pet.call_here)
         actions.addAction("✋  Дай пять!", pet.offer_five)
+        actions.addSeparator()
+        actions.addAction("🖥  Управление Windows…", self.show_windows_commands)
         m.addSeparator()
         npcore = m.addMenu("NPCore")
         cap = npcore.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
@@ -9994,6 +10146,18 @@ class NicholasApp(QObject):
         if self.calm.kind:
             self.calm.stop()
             self.pet.say("calm_off", force=True)
+
+    def show_windows_commands(self) -> None:
+        QMessageBox.information(None, "Николас · управление Windows",
+            "Скажи «Николас, ...» или напиши в разговоре:\n\n"
+            "• Выключи комп / Перезагрузи компьютер\n"
+            "• Заблокируй экран / Переведи компьютер в спящий режим\n"
+            "• Сделай громче / Сделай тише / Переключи звук\n"
+            "• Открой калькулятор / блокнот / проводник / диспетчер задач\n"
+            "• Открой настройки Windows / Покажи рабочий стол\n\n"
+            "Выключение, перезагрузка, блокировка и сон требуют подтверждения. "
+            "Произвольные команды и скрипты Николас не выполняет. "
+            "Для голосового распознавания требуется подключение к NPCore.")
 
     def open_npcore_chat(self) -> None:
         if self._npcore_chat is None:
