@@ -8312,6 +8312,11 @@ def _nicholas_wav_bytes(data: bytes, rate: int) -> bytes:
     return memory.getvalue()
 
 
+def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float) -> bool:
+    """Заканчиваем запись, когда после речи наступила достаточная тишина."""
+    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 1.0
+
+
 def _nicholas_record_microphone(stop: threading.Event) -> bytes:
     """Windows WinMM capture. No QtMultimedia and no third-party audio packages."""
     if not IS_WIN:
@@ -8396,7 +8401,7 @@ def _nicholas_record_microphone(stop: threading.Event) -> bytes:
                 if rc != 0:
                     raise OSError(f"Продолжение записи: код {rc}")
             elapsed = time.monotonic() - begin
-            if last_speech is not None and elapsed > 0.9 and time.monotonic() - last_speech > 1.25:
+            if nicholas_speech_endpoint(begin, last_speech, time.monotonic()):
                 break
             if last_speech is None and elapsed > 8.0:
                 return b""
