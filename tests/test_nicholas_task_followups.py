@@ -81,7 +81,7 @@ class TaskFollowupClientTests(unittest.TestCase):
 
     def test_context_from_server_is_preserved_but_cleared_on_other_answers(self):
         method = unpack(METHODS["finished_answer"],
-                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box,
+                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box, "russian_question": Box.question,
                          "dt": dt, "time": time})
         dlg = Dialog()
         focus = {"kind": "tasks", "ids": [2, 3], "selected": 3}
@@ -92,7 +92,7 @@ class TaskFollowupClientTests(unittest.TestCase):
 
     def test_proposal_cancellation_does_not_write_anything(self):
         method = unpack(METHODS["finished_answer"],
-                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box,
+                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box, "russian_question": Box.question,
                          "dt": dt, "time": time})
         dlg = Dialog()
         Box.answer = Box.StandardButton.No
@@ -107,7 +107,7 @@ class TaskFollowupClientTests(unittest.TestCase):
 
     def test_confirmed_proposal_sends_only_exact_validated_timestamp(self):
         method = unpack(METHODS["finished_answer"],
-                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box,
+                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box, "russian_question": Box.question,
                          "dt": dt, "time": time})
         dlg = Dialog()
         Box.answer = Box.StandardButton.Yes
@@ -124,7 +124,7 @@ class TaskFollowupClientTests(unittest.TestCase):
 
     def test_mismatched_or_stale_proposal_can_never_write(self):
         method = unpack(METHODS["finished_answer"],
-                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box,
+                        {"format_nicholas_chat": lambda s: s, "QMessageBox": Box, "russian_question": Box.question,
                          "dt": dt, "time": time})
         Box.answer = Box.StandardButton.Yes
         for proposal in (
