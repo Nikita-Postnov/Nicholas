@@ -9368,6 +9368,7 @@ class NPCoreChatDialog(QDialog):
         self.send = QPushButton("Отправить")
         self.send.clicked.connect(self.submit)
         self.stop_tts_button = QPushButton("🔇 Остановить речь")
+        self.stop_tts_button.setEnabled(bool(self.app.state.get("tts_on", False)))
         self.stop_tts_button.clicked.connect(lambda: self.app.speech.stop())
         footer.addWidget(self.status)
         footer.addWidget(self.mic_button)
@@ -11398,6 +11399,8 @@ class NicholasApp(QObject):
             russian_warning(None, "Озвучивание Николаса", self.speech.problem)
             if self.tray is not None:
                 self.build_menu(self.tray_menu)
+        if self._npcore_chat is not None:
+            self._npcore_chat.stop_tts_button.setEnabled(bool(self.state.get("tts_on", False)))
 
 
     def show_allowed_programs(self) -> None:
