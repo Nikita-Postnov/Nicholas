@@ -8608,6 +8608,7 @@ class NicholasWakeListener(QObject):
         self.wake_count = 0
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
+        self.followup_deadline = 0.0
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
@@ -8707,10 +8708,21 @@ class NicholasWakeListener(QObject):
                         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
                             phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
                 heard_name = contains_nicholas_wake(phrase)
+                now = time.monotonic()
+                followup = bool(phrase and not heard_name and now < self.followup_deadline)
                 self.observed.emit(heard_name)
-                if heard_name:
-                    #НП: Только пост-активационная часть либо пустая запись, без утечки фоновой речи.
-                    command_audio = trim_nicholas_wake_audio(wav, words)
+                if heard_name or followup:
+                    if followup:
+                        from voice_session import VoiceSession
+                        if VoiceSession.is_exit_phrase(phrase):
+                            self.followup_deadline = 0.0
+                            self.healthy.emit()
+                            continue
+                        phrase = "николас " + phrase
+                        command_audio = wav
+                    else:
+                        command_audio = trim_nicholas_wake_audio(wav, words)
+                    self.followup_deadline = now + 12.0
                     stop.set()
                     self.detected.emit(command_audio, phrase)
                     break
