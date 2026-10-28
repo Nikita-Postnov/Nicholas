@@ -8834,7 +8834,7 @@ def parse_windows_pc_command(text: str) -> str | None:
     if not isinstance(text, str) or len(text) > 130:
         return None
     phrase = text.strip().casefold().replace("ё", "е")
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s+)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
