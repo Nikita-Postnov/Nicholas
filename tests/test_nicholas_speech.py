@@ -41,7 +41,7 @@ class SpeechTests(unittest.TestCase):
         self.which = lambda name: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
         timer = SimpleNamespace(singleShot=Mock())
         self.timer = timer
-        ns = {"QObject": FakeQObject, "IS_WIN": True, "shutil": SimpleNamespace(which=lambda name: self.which(name)),
+        ns = {"QObject": FakeQObject, "IS_WIN": True, "nicholas_piper_assets": lambda: None, "shutil": SimpleNamespace(which=lambda name: self.which(name)),
               "re": re, "base64": base64, "subprocess": SimpleNamespace(
                   Popen=launch, DEVNULL=subprocess.DEVNULL),
               "CREATE_NO_WINDOW": 0x08000000, "QTimer": timer, "log": Mock()}
