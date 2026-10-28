@@ -47,6 +47,8 @@ class FakeDialog:
     def __init__(self):
         self._voice_running = False
         self._voice_action = False
+        self._voice_request = False
+        self._voice_auto = False
         self.status = FakeWidget()
         self.transcript = FakeWidget()
         self.edit = FakeWidget()
