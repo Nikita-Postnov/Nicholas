@@ -8829,6 +8829,22 @@ WINDOWS_PC_TITLES = {
 }
 
 
+def looks_like_windows_intent(text: str) -> bool:
+    """Предфильтр возможного локального действия, без воздействия на обычный чат."""
+    if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
+        return False
+    return bool(re.search(
+        r"\b(?:пк|комп\w*|ноут\w*|виндовс|windows|экран\w*|"
+        r"громк\w*|звук\w*|тиш\w*|калькулятор\w*|блокнот\w*|"
+        r"проводник\w*|диспетчер\w*|рабоч\w*\s+стол\w*|"
+        r"параметр\w*|настройк\w*|приложени\w*|програм\w*|"
+        r"откро\w*|открой|запуст\w*|выключ\w*|выруб\w*|"
+        r"перезагруз\w*|перезапуст\w*|заблокир\w*|усып\w*|"
+        r"сверн\w*|прибав\w*|убав\w*)\b",
+        text.casefold().replace("ё", "е"),
+    ))
+
+
 def parse_windows_pc_command(text: str) -> str | None:
     """Распознаёт лишь самостоятельные команды Windows из явного белого списка."""
     if not isinstance(text, str) or len(text) > 130:
@@ -8904,6 +8920,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_action = False
         self._voice_quick_pending = None
         self._record_pending = None
+        self._pc_intent_pending = None
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.resize(680, 580)
         self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
@@ -8937,6 +8954,9 @@ class NPCoreChatDialog(QDialog):
         lay.addLayout(footer)
 
     def clear_chat(self):
+        if self._pc_intent_pending is not None:
+            self.status.setText("Сначала дождись завершения распознавания команды")
+            return
         self.transcript.clear()
         self.history.clear()
         self.status.setText("Чат очищен. Заметки, задачи и сообщения NPCore не удалены.")
@@ -9048,7 +9068,10 @@ class NPCoreChatDialog(QDialog):
             else:
                 self._voice_confirm("Записать в NPCore", action["text"].strip(), "quick_save", mode)
         else:
-            self.submit()
+            if looks_like_windows_intent(text) and self.app.rem.connected:
+                self._request_pc_intent(text, is_voice=True)
+            else:
+                self.submit()
 
     def _begin_record_delete(self, operation, text, is_voice=False):
         if self._record_pending is not None:
@@ -9229,9 +9252,10 @@ class NPCoreChatDialog(QDialog):
         if self._voice_auto and self.isVisible():
             QTimer.singleShot(400, self._start_voice)
 
-    def _handle_pc_command(self, text: str, *, is_voice: bool = False) -> bool:
-        action = parse_windows_pc_command(text)
-        if action is None:
+    def _handle_pc_command(self, text: str, *, is_voice: bool = False,
+                           action_override: str | None = None) -> bool:
+        action = parse_windows_pc_command(text) if action_override is None else action_override
+        if action not in WINDOWS_PC_TITLES:
             return False
         if self._voice_running:
             self.microphone.stop(cancel=True)
@@ -9240,6 +9264,12 @@ class NPCoreChatDialog(QDialog):
         completed = False
         try:
             question = WINDOWS_PC_CONFIRM.get(action)
+            if action_override is not None:
+                label = WINDOWS_PC_TITLES[action]
+                extra = question[1] if question is not None else "Это действие запрошено через понимание свободной речи."
+                question = ("Подтверждение команды Николаса",
+                            f"Я понял фразу «{text[:200]}» как команду: {label}.\n\n"
+                            f"{extra}\n\nВыполнить?")
             if question is not None:
                 title, message = question
                 approved = QMessageBox.question(
@@ -9263,6 +9293,9 @@ class NPCoreChatDialog(QDialog):
                 + "\nНиколас: " + outcome)
             self.status.setText(outcome)
             self.edit.clear()
+            self.history.extend(({"role": "user", "content": text[:500]},
+                                 {"role": "assistant", "content": outcome}))
+            self.history = self.history[-10:]
             completed = True
             return True
         finally:
@@ -9292,6 +9325,44 @@ class NPCoreChatDialog(QDialog):
                 self.microphone.stop(cancel=True)
                 self._voice_running = False
             self._begin_record_delete(delete_intent, text)
+            return
+        if looks_like_windows_intent(text):
+            self._request_pc_intent(text, is_voice=False)
+        else:
+            self._send_chat(text)
+
+    def _request_pc_intent(self, text, *, is_voice=False):
+        if self._pc_intent_pending is not None:
+            return
+        if self._voice_running:
+            self.microphone.stop(cancel=True)
+            self._voice_running = False
+        self._pc_intent_pending = {"text": text, "is_voice": is_voice}
+        self._voice_action = True
+        self.send.setEnabled(False)
+        self.status.setText("Уточняю смысл команды через NPCore…")
+        self.app.companion.windows_intent(text, list(self.history))
+
+    def pc_intent_result(self, data, err):
+        pending = self._pc_intent_pending
+        self._pc_intent_pending = None
+        self._voice_action = False
+        self.send.setEnabled(True)
+        if pending is None or not self.isVisible():
+            return
+        text = pending["text"]
+        if (not err and isinstance(data, dict) and data.get("ok") is True
+                and data.get("intent") == "windows"
+                and data.get("action") in WINDOWS_PC_TITLES):
+            if self._handle_pc_command(
+                    text, is_voice=pending["is_voice"],
+                    action_override=data["action"]):
+                return
+        self._send_chat(text)
+
+    def _send_chat(self, text):
+        if not self.app.rem.connected:
+            self.status.setText("Подключи Николаса к NPCore")
             return
         if self._voice_running:
             self.microphone.stop(cancel=True)
@@ -9497,6 +9568,10 @@ class NPCoreCompanion(QObject):
     def chat(self, text, history):
         self._run("chat", "POST", "/api/desk/chat", {"text": text, "history": history})
 
+    def windows_intent(self, text, history):
+        self._run("windows_intent", "POST", "/api/desk/windows/interpret",
+                  {"text": text[:300], "history": history[-6:]})
+
     def voice(self, wav):
         self._run("voice", "POST", "/api/desk/voice",
                   {"audio_b64": base64.b64encode(wav).decode("ascii")})
@@ -9535,6 +9610,11 @@ class NPCoreCompanion(QObject):
             dlg = self.app._npcore_chat
             if dlg:
                 dlg.voice_result(data, err)
+            return
+        if kind == "windows_intent":
+            dlg = self.app._npcore_chat
+            if dlg:
+                dlg.pc_intent_result(data, err)
             return
         if kind in ("record_preview", "record_delete"):
             dlg = self.app._npcore_chat
