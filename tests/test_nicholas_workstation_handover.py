@@ -57,6 +57,20 @@ class WorkstationHandoverTests(unittest.TestCase):
         self.assertIn("self.refresh_status()", code)
         self.assertNotIn("link_path().unlink", code)
 
+    def test_voice_confirmation_renders_a_real_line_break(self):
+        action = method(WIZARD, "disable_voice_activation")
+        dialog = next(
+            node for node in ast.walk(action)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "question"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "QMessageBox"
+        )
+        message = ast.literal_eval(dialog.args[2])
+        self.assertIn("ПК?\nМодель останется", message)
+        self.assertNotIn("\\n", message)
+
     def test_only_user_folders_and_nicholas_data_are_listed(self):
         code = ast.unparse(method(WIZARD, "__init__"))
         for name in ("Desktop", "Documents", "Downloads", "Pictures", "DATA_DIR", "NICHOLAS_VOICE_DIR"):
