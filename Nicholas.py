@@ -3652,6 +3652,7 @@ ACT_DUR = {
     "tie": (2.4, 3.0), "scratch": (1.8, 2.6), "rub": (1.4, 2.0),
     "beard": (2.6, 4.0), "drum": (2.4, 3.6), "cross": (4.0, 7.0), "knuckles": (1.6, 1.6), "cuff": (1.8, 2.2),
     "report": (3.0, 3.0), "breathe": (5.0, 8.0), "umbrella": (4.0, 4.0), "matrix": (6.0, 7.0),
+    "wake_ack": (1.5, 1.5),
     "high_five_offer": (6.0, 6.0), "high_five": (1.3, 1.3), "handshake": (1.6, 1.6), "point_cursor": (2.0, 2.0),
     "handshake_offer": (6.0, 6.0), "point_cursor_l": (2.0, 2.0), "umbrella_shake": (2.3, 2.3),
     "brush": (2.2, 2.2), "warm_hands": (2.6, 3.6), "fan": (2.4, 3.4), "startle": (0.6, 0.6),
@@ -6287,6 +6288,14 @@ class Pet(QWidget):
             pose.mouth, pose.eyes = "o", "happy"
             pose.bob += math.sin(now * 6) * 0.8
             fx.append("notes")
+        elif a == "wake_ack":
+            #НП: Открытый ноутбук поддерживается левой рукой; правая приветствует.
+            k = _smooth(min(1.0, t / 0.25)) * _smooth(min(1.0, (self.act_dur - t) / 0.3))
+            pose.laptop = "open"
+            pose.hands = ((-19.0, -58.0), (23.5 + 10.0 * k, -49.0 - 58.0 * k))
+            pose.grip = (True, False)
+            pose.hand_shape = ("rest", "open")
+            pose.eyes, pose.mouth, pose.brows = "happy", "smile", "raised"
         elif a == "wave":
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
@@ -10981,6 +10990,7 @@ class NicholasApp(QObject):
             return
         self.wake._reset_failures()
         self.wake.pause()
+        self.pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
         action = parse_windows_pc_command(command) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
