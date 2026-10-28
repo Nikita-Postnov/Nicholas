@@ -9159,9 +9159,11 @@ class NicholasApp(QObject):
         m.addAction("👋  Позвать к курсору", pet.call_here)
         m.addAction("✋  Дай пять!", pet.offer_five)
         m.addSeparator()
-        cap = m.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
-                          else "📝  Записать в NPCore…", lambda: self.open_capture())
+        npcore = m.addMenu("NPCore")
+        cap = npcore.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
+                               else "📝  Записать в NPCore…", lambda: self.open_capture())
         cap.setToolTip("Напоминание или заметка одной строкой — сразу в бота и Mini App")
+        npcore.addAction("💬  Разговор с Николасом…", self.open_npcore_chat)
         if pet.platform is not None:
             m.addAction("⬇  Слезай с окна", pet.climb_down)
         m.addSeparator()
@@ -9310,17 +9312,7 @@ class NicholasApp(QObject):
         a.setCheckable(True)
         a.setChecked(bool(self.calm.cfg["duck"]))
         a.toggled.connect(lambda v: (self.calm.cfg.__setitem__("duck", v), save_state(self.state)))
-        rm = m.addMenu("Напоминания из бота")
-        hdr2 = rm.addAction(self.rem.status_line())
-        hdr2.setEnabled(False)
-        if self.rem.connected:
-            rm.addAction("Что у меня дальше?", self.say_upcoming)
-            rm.addAction("Подключить заново…", self.ask_pair)
-            rm.addAction("Отключить этот компьютер", self.unpair)
-        else:
-            rm.addAction("Подключить…", self.ask_pair)
-        m.addAction("💬  Разговор с Николасом…", self.open_npcore_chat)
-        cmenu = m.addMenu("NPCore · задачи и отчёты")
+        cmenu = npcore.addMenu("Задачи и отчёты")
         cmenu.addAction("✅  Мои задачи…", self.open_npcore_tasks)
         cmenu.addSeparator()
         cmenu.addAction("☀  Утренний отчёт", lambda: self.companion.report("morning"))
@@ -9330,6 +9322,15 @@ class NicholasApp(QObject):
         toggle.setChecked(bool(self.state.get("npcore_daily_reports", True)))
         toggle.toggled.connect(lambda val: self._set("npcore_daily_reports", val))
         cmenu.setEnabled(self.rem.connected)
+        rm = npcore.addMenu("Подключение и напоминания")
+        hdr2 = rm.addAction(self.rem.status_line())
+        hdr2.setEnabled(False)
+        if self.rem.connected:
+            rm.addAction("Что у меня дальше?", self.say_upcoming)
+            rm.addAction("Подключить заново…", self.ask_pair)
+            rm.addAction("Отключить этот компьютер", self.unpair)
+        else:
+            rm.addAction("Подключить…", self.ask_pair)
         lcm = m.addMenu("LaptopCare")
         a = lcm.addAction("Передавать его подсказки")
         a.setCheckable(True)
