@@ -9156,7 +9156,7 @@ def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     for action, variants in WINDOWS_PC_PHRASES.items():
         if phrase in variants:
             return action
-    return normalize_voice_aliases(aliases).get(phrase)
+    return normalize_voice_aliases(aliases).get(phrase) if aliases else None
 
 
 WINDOWS_FOCUS_APPS = {
