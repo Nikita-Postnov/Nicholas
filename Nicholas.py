@@ -3199,7 +3199,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
     "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
-    "allowed_programs": [],
+    "allowed_programs": [], "voice_aliases": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
@@ -9116,7 +9116,33 @@ def looks_like_windows_intent(text: str) -> bool:
     ))
 
 
-def parse_windows_pc_command(text: str) -> str | None:
+CUSTOM_VOICE_ACTIONS = {
+    "calculator": "Открыть калькулятор",
+    "notepad": "Открыть блокнот",
+    "explorer": "Открыть проводник",
+    "desktop": "Показать рабочий стол",
+    "window_minimize": "Свернуть окно",
+    "window_maximize": "Развернуть окно",
+    "window_restore": "Восстановить окно",
+}
+
+
+def normalize_voice_aliases(entries) -> dict:
+    if not isinstance(entries, dict):
+        return {}
+    result = {}
+    for phrase, action in list(entries.items())[:30]:
+        if not isinstance(phrase, str) or not isinstance(action, str):
+            continue
+        name = " ".join(phrase.casefold().replace("ё", "е").split())
+        if (action in CUSTOM_VOICE_ACTIONS and 3 <= len(name) <= 48
+                and re.fullmatch(r"[а-яa-z0-9 ]+", name)
+                and name not in result):
+            result[name] = action
+    return result
+
+
+def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     """Распознаёт лишь самостоятельные команды Windows из явного белого списка."""
     if not isinstance(text, str) or len(text) > 130:
         return None
@@ -9130,7 +9156,7 @@ def parse_windows_pc_command(text: str) -> str | None:
     for action, variants in WINDOWS_PC_PHRASES.items():
         if phrase in variants:
             return action
-    return None
+    return normalize_voice_aliases(aliases).get(phrase) if aliases else None
 
 
 WINDOWS_FOCUS_APPS = {
@@ -9792,7 +9818,7 @@ class NPCoreChatDialog(QDialog):
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
-        action = parse_windows_pc_command(text) if action_override is None else action_override
+        action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
@@ -11088,6 +11114,45 @@ class NicholasApp(QObject):
             self.wake.pause()
             self.wake.set_status("Выключено")
 
+    def _add_voice_alias(self):
+        phrase, ok = russian_text_input(None, "Своя голосовая фраза",
+            "Произнеси эту фразу после обращения «Николас». Введи короткое уникальное название:")
+        if not ok:
+            return
+        name = " ".join(phrase.casefold().replace("ё", "е").split())
+        if normalize_voice_aliases({name: "calculator"}).get(name) is None:
+            russian_warning(None, "Голосовая фраза", "Используй от 3 до 48 букв, цифр или пробелов.")
+            return
+        if parse_windows_pc_command(name) is not None:
+            russian_warning(None, "Голосовая фраза", "Эта фраза уже занята системной командой.")
+            return
+        options = "\n".join(f"{i}. {label}" for i, label in enumerate(CUSTOM_VOICE_ACTIONS.values(), 1))
+        selected, ok = russian_text_input(None, "Действие голосовой фразы",
+            "Введи номер разрешённого действия:\n" + options)
+        if not ok or not selected.strip().isdigit():
+            return
+        index = int(selected.strip()) - 1
+        actions = list(CUSTOM_VOICE_ACTIONS)
+        if not 0 <= index < len(actions):
+            russian_warning(None, "Голосовая фраза", "Неизвестный номер действия.")
+            return
+        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
+        if name not in aliases and len(aliases) >= 30:
+            russian_warning(None, "Голосовая фраза", "Можно сохранить не более 30 фраз.")
+            return
+        aliases[name] = actions[index]
+        self._set("voice_aliases", aliases)
+
+    def _clear_voice_aliases(self):
+        if not normalize_voice_aliases(self.state.get("voice_aliases", {})):
+            return
+        result = russian_question(None, "Очистка голосовых фраз",
+            "Удалить все свои голосовые фразы? Системные команды останутся.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if result == QMessageBox.StandardButton.Yes:
+            self._set("voice_aliases", {})
+
     def _install_wake(self):
         if self.wake.installing:
             return
@@ -11124,7 +11189,7 @@ class NicholasApp(QObject):
         if pet is not None:
             pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
-        action = parse_windows_pc_command(command) if command else None
+        action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
             try:
                 result = execute_windows_pc_command(action)
@@ -11141,7 +11206,7 @@ class NicholasApp(QObject):
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
                            "🎙 Услышал «Николас». Проверяю команду…")
         if (command and not self.rem.connected and
-                (parse_windows_pc_command(command) or
+                (parse_windows_pc_command(command, self.state.get("voice_aliases", {})) or
                  allowed_program_for_phrase(command, self.state.get("allowed_programs", [])))):
             dlg._voice_auto = False
         if command and dlg._handle_pc_command(command, is_voice=True):
@@ -11359,6 +11424,8 @@ class NicholasApp(QObject):
             option.setChecked(st.get("mic_sensitivity", "normal") == level)
             option.triggered.connect(lambda checked=False, value=level: self._set("mic_sensitivity", value))
             sensitivity_group.addAction(option)
+        behavior.addAction("Добавить свою голосовую фразу…", self._add_voice_alias)
+        behavior.addAction("Очистить свои голосовые фразы…", self._clear_voice_aliases)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
         voice_menu = settings.addMenu("Голосовые ответы")
