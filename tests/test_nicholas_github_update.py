@@ -121,6 +121,46 @@ class NicholasUpdaterTests(unittest.TestCase):
         self.assertNotIn("QMessageBox.question(", source)
         self.assertIn("stage_nicholas_update(", source)
 
+    def test_ready_token_is_randomized_and_bounded_to_script_directory(self):
+        names = ("update_ready_token", "acknowledge_nicholas_update")
+        funcs = [next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == name)
+                 for name in names]
+        class FakeServer:
+            def isListening(self):
+                return True
+        namespace = {"re": __import__("re"), "SCRIPT_PATH": None,
+                     "os": os, "log": SimpleNamespace(exception=lambda _: None)}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=funcs, type_ignores=[])),
+                     "<update-ready>", "exec"), namespace)
+        with tempfile.TemporaryDirectory() as temp:
+            namespace["SCRIPT_PATH"] = Path(temp) / "Nicholas.py"
+            token = "c" * 32
+            self.assertEqual(namespace["update_ready_token"](
+                ["--launcher=1:2", "--nicholas-update-ready=" + token]), token)
+            self.assertIsNone(namespace["update_ready_token"](["--nicholas-update-ready=../evil"]))
+            self.assertIsNone(namespace["update_ready_token"]([
+                "--nicholas-update-ready=" + token,
+                "--nicholas-update-ready=" + token]))
+            app = SimpleNamespace(_quitting=False)
+            namespace["acknowledge_nicholas_update"](token, FakeServer(), app)
+            self.assertEqual((Path(temp) / (".Nicholas-update-ready-" + token))
+                             .read_text(encoding="ascii"), token)
+            namespace["acknowledge_nicholas_update"]("../evil", FakeServer(), app)
+            self.assertFalse((Path(temp) / "evil").exists())
+            namespace["acknowledge_nicholas_update"]("d" * 32, FakeServer(),
+                                                    SimpleNamespace(_quitting=True))
+            self.assertFalse((Path(temp) / (".Nicholas-update-ready-" + "d"*32)).exists())
+
+    def test_main_only_acknowledges_after_qt_event_loop_is_scheduled(self):
+        source = ast.unparse(next(n for n in TREE.body
+                                  if isinstance(n, ast.FunctionDef) and n.name == "main"))
+        self.assertIn("update_ready_token(sys.argv[1:])", source)
+        self.assertIn("QTimer.singleShot(1200", source)
+        self.assertIn("acknowledge_nicholas_update", source)
+        self.assertLess(source.index("nick = NicholasApp("),
+                        source.index("QTimer.singleShot(1200"))
+        self.assertIn("ready_token is None and relaunch_under_own_exe", source)
+
     def test_menu_has_github_update_command(self):
         app = next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "NicholasApp")
         menu = next(node for node in app.body if isinstance(node, ast.FunctionDef) and node.name == "build_menu")
@@ -205,12 +245,59 @@ class NicholasUpdaterTests(unittest.TestCase):
             self.assertEqual(backup.read_text(encoding="utf-8"), "stale-backup")
 
     @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_new_version_crash_rolls_back_and_keeps_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("old = 'working'\n", encoding="utf-8")
+            pending = Path(temp) / "pending"
+            pending.write_text("raise RuntimeError('broken startup')\n", encoding="utf-8")
+            digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+            env = {**os.environ, "NICHOLAS_UPDATE_READY_TIMEOUT": "2"}
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), digest, sys.executable, "0"],
+                capture_output=True, timeout=12, env=env)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(target.read_text(encoding="utf-8"), "old = 'working'\n")
+            backups = list(Path(temp).glob("Nicholas.py.backup-*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "old = 'working'\n")
+            self.assertIn("завершился до подтверждения", (Path(temp) / "Nicholas-update-error.txt").read_text())
+            self.assertFalse(list(Path(temp).glob(".Nicholas-update-ready-*")))
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_new_version_without_readiness_rolls_back_after_timeout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("old = 'working'\n", encoding="utf-8")
+            pending = Path(temp) / "pending"
+            pending.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+            digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+            env = {**os.environ, "NICHOLAS_UPDATE_READY_TIMEOUT": "2"}
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), digest, sys.executable, "0"],
+                capture_output=True, timeout=15, env=env)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(target.read_text(encoding="utf-8"), "old = 'working'\n")
+            self.assertIn("не подтвердил запуск", (Path(temp) / "Nicholas-update-error.txt").read_text())
+            self.assertFalse(list(Path(temp).glob(".Nicholas-update-ready-*")))
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
     def test_helper_creates_backup_and_restarts(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "Nicholas.py"
             target.write_text("original", encoding="utf-8")
             pending = Path(temp) / "pending"
-            pending.write_text('from pathlib import Path\nPath(__file__).with_suffix(".started").write_text("ok")\n')
+            pending.write_text(
+                'from pathlib import Path\n'
+                'import sys, time\n'
+                'token = next(arg.split("=", 1)[1] for arg in sys.argv[1:] '
+                'if arg.startswith("--nicholas-update-ready="))\n'
+                'Path(__file__).with_suffix(".started").write_text("ok")\n'
+                'Path(__file__).with_name(".Nicholas-update-ready-" + token).write_text(token)\n'
+                'time.sleep(3)\n'
+            )
             digest = hashlib.sha256(pending.read_bytes()).hexdigest()
             subprocess.run([sys.executable, "-c", HELPER, "99999999", str(target),
                             str(pending), digest, sys.executable, "0"], check=True, timeout=12)

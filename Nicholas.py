@@ -242,6 +242,29 @@ def validate_nicholas_source(content: bytes) -> None:
     compile(source, "Nicholas.py", "exec")
 
 
+def update_ready_token(arguments: list[str]) -> str | None:
+    tokens = [arg.split("=", 1)[1] for arg in arguments
+              if isinstance(arg, str) and arg.startswith("--nicholas-update-ready=")]
+    if len(tokens) == 1 and re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
+        return tokens[0]
+    return None
+
+
+def acknowledge_nicholas_update(token: str, server, app) -> None:
+    """Сигнализируем отдельному процессу, только когда GUI поднялся и запущен цикл Qt."""
+    if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)
+            or not server.isListening() or app._quitting):
+        return
+    marker = SCRIPT_PATH.with_name(".Nicholas-update-ready-" + token)
+    try:
+        with marker.open("x", encoding="ascii") as out:
+            out.write(token)
+            out.flush()
+            os.fsync(out.fileno())
+    except OSError:
+        log.exception("Nicholas update startup acknowledgement")
+
+
 def stage_nicholas_update(target: Path, content: bytes) -> Path:
     import tempfile
     fd, name = tempfile.mkstemp(prefix=".Nicholas-update-", suffix=".tmp", dir=str(target.parent))
@@ -274,7 +297,7 @@ pending = Path(sys.argv[3])
 expected = sys.argv[4]
 executable = sys.argv[5]
 argc = int(sys.argv[6])
-args = sys.argv[7:7 + argc]
+args = [arg for arg in sys.argv[7:7 + argc] if not arg.startswith("--nicholas-update-ready=")]
 if sys.platform == "win32":
     kernel = ctypes.windll.kernel32
     handle = kernel.OpenProcess(0x00100000, False, pid)
@@ -298,36 +321,92 @@ else:
         sys.exit(2)
 
 backup = target.with_name(target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
+token = os.urandom(16).hex()
+ready = target.with_name(".Nicholas-update-ready-" + token)
+flags = 0x08000000 if sys.platform == "win32" else 0
 backup_created = False
+replaced = False
+verified = False
+child = None
+
 try:
     if hashlib.sha256(pending.read_bytes()).hexdigest() != expected:
         raise RuntimeError("Контрольная сумма подготовленного обновления не совпала")
     if backup.exists():
         raise RuntimeError("Резервная копия уже существует")
+    if ready.exists():
+        raise RuntimeError("Файл подтверждения запуска уже существует")
     shutil.copy2(target, backup)
     backup_created = True
     os.replace(pending, target)
-    flags = 0x08000000 if sys.platform == "win32" else 0
-    subprocess.Popen([executable, str(target), *args],
-                     cwd=str(target.parent), close_fds=True, creationflags=flags)
+    replaced = True
+    child = subprocess.Popen(
+        [executable, str(target), *args, "--nicholas-update-ready=" + token],
+        cwd=str(target.parent), close_fds=True, creationflags=flags,
+    )
+    try:
+        timeout = min(60, max(2, float(os.environ.get("NICHOLAS_UPDATE_READY_TIMEOUT", "35"))))
+    except ValueError:
+        timeout = 35
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            raise RuntimeError("Обновлённый Николас завершился до подтверждения успешного запуска")
+        if ready.is_file():
+            if ready.read_text(encoding="ascii").strip() != token:
+                raise RuntimeError("Некорректное подтверждение запуска")
+            # Проверяем, что процесс не завершился сразу после отправки сигнала.
+            time.sleep(1.2)
+            if child.poll() is not None:
+                raise RuntimeError("Обновлённый Николас аварийно завершился сразу после запуска")
+            verified = True
+            break
+        time.sleep(0.15)
+    if not verified:
+        raise RuntimeError("Новый Николас не подтвердил запуск в установленное время")
 except Exception as exc:
+    if child is not None and child.poll() is None:
+        try:
+            child.terminate()
+            child.wait(timeout=6)
+        except Exception:
+            try:
+                child.kill()
+                child.wait(timeout=3)
+            except Exception:
+                pass
+    recovery_problem = None
     try:
-        if backup_created and backup.is_file():
+        if replaced and backup_created and backup.is_file():
             shutil.copy2(backup, target)
-    except Exception:
-        pass
+            subprocess.Popen([executable, str(target), *args],
+                             cwd=str(target.parent), close_fds=True, creationflags=flags)
+    except Exception as restore_exc:
+        recovery_problem = restore_exc
     try:
-        target.with_name("Nicholas-update-error.txt").write_text(str(exc), encoding="utf-8")
+        target.with_name("Nicholas-update-error.txt").write_text(
+            "Ошибка обновления: " + str(exc) +
+            ("\nОшибка восстановления: " + str(recovery_problem) if recovery_problem else "") +
+            "\nРезервная копия: " + str(backup if backup_created else "не создавалась"),
+            encoding="utf-8",
+        )
     except Exception:
-        pass
-    try:
-        pending.unlink(missing_ok=True)
-    except OSError:
         pass
     if sys.platform == "win32":
-        ctypes.windll.user32.MessageBoxW(None, "Не удалось обновить Николаса: " + str(exc),
-                                          "Обновление Nicholas", 0x10)
+        try:
+            ctypes.windll.user32.MessageBoxW(
+                None, "Ошибка обновления Николаса: " + str(exc) +
+                ("\nВосстановление не удалось: " + str(recovery_problem)
+                 if recovery_problem else
+                 "\nПредыдущая версия восстановлена." if replaced else ""),
+                "Обновление Николаса", 0x10,
+            )
+        except Exception:
+            pass
     sys.exit(1)
+finally:
+    ready.unlink(missing_ok=True)
+    pending.unlink(missing_ok=True)
 '''
 
 
@@ -10587,7 +10666,8 @@ class NicholasApp(QObject):
             ):
                 return
             pending = stage_nicholas_update(SCRIPT_PATH, content)
-            args = [arg for arg in sys.argv[1:] if not arg.startswith("--launcher=")]
+            args = [arg for arg in sys.argv[1:]
+                    if not arg.startswith(("--launcher=", "--nicholas-update-ready="))]
             spec = self.watch.spec or launcher_from_args(sys.argv[1:])
             args.extend(launcher_arg(spec))
             cmd = [sys.executable, "-c", NICHOLAS_UPDATE_HELPER,
@@ -10987,7 +11067,8 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     if activate_existing_instance(launcher):
         return 0
-    if relaunch_under_own_exe(launcher):
+    ready_token = update_ready_token(sys.argv[1:])
+    if ready_token is None and relaunch_under_own_exe(launcher):
         return 0
     if IS_WIN:
         try:
@@ -10998,6 +11079,8 @@ def main() -> int:
     server = QLocalServer()
     server.listen(SERVER_NAME)
     nick = NicholasApp(server, launcher)
+    if ready_token:
+        QTimer.singleShot(1200, lambda: acknowledge_nicholas_update(ready_token, server, nick))
     rc = app.exec()
     nick.quit()
     return rc
