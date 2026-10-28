@@ -9734,7 +9734,7 @@ class NPCoreChatDialog(QDialog):
         action = parse_windows_pc_command(text) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
-            if callable(handler) and handler(text, self) is not None:
+            if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
                 return True
             if program_phrase_needs_configuration(text, self.app.state.get("allowed_programs", [])):
                 self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
@@ -11801,7 +11801,7 @@ class NicholasApp(QObject):
     def show_allowed_programs(self) -> None:
         NicholasAllowedProgramsDialog(self).exec()
 
-    def run_allowed_program_command(self, phrase: str, dialog) -> str | None:
+    def run_allowed_program_command(self, phrase: str, dialog, *, is_voice: bool = False) -> str | None:
         entries = self.state.get("allowed_programs", [])
         program = allowed_program_for_phrase(phrase, entries)
         focus_only = False
@@ -11815,7 +11815,7 @@ class NicholasApp(QObject):
             dialog._voice_running = False
         path = Path(program["path"])
         label = program["name"]
-        approved = russian_question(
+        approved = QMessageBox.StandardButton.Yes if is_voice and not focus_only else russian_question(
             dialog, "Переключение окна" if focus_only else "Запуск разрешённой программы",
             (f'Переключиться на окно «{label}»?\n\nФайл: {path}\n\n' if focus_only else
              f'Запустить «{label}»?\n\nФайл: {path}\n\n')
@@ -11852,9 +11852,14 @@ class NicholasApp(QObject):
         dialog.status.setText(message)
         dialog.transcript.appendPlainText("\nНиколас: " + message)
         dialog.edit.clear()
-        resume = getattr(dialog, "_resume_voice", None)
-        if callable(resume):
-            resume()
+        if is_voice and not focus_only and message.startswith("Запустил"):
+            hide = getattr(dialog, "hide", None)
+            if callable(hide):
+                QTimer.singleShot(0, hide)
+        else:
+            resume = getattr(dialog, "_resume_voice", None)
+            if callable(resume):
+                resume()
         return message
 
 
