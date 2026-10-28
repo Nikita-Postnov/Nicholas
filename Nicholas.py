@@ -9165,6 +9165,12 @@ class NicholasApp(QObject):
                                else "📝  Записать в NPCore…", lambda: self.open_capture())
         cap.setToolTip("Напоминание или заметка одной строкой — сразу в бота и Mini App")
         npcore.addAction("💬  Разговор с Николасом…", self.open_npcore_chat)
+        hk = npcore.addAction(f"Горячая клавиша {HOTKEY_TEXT} — записать" +
+                         (" (занята другой программой)" if self.hotkey is not None and not self.hotkey.ok and IS_WIN
+                          else ""))
+        hk.setCheckable(True)
+        hk.setChecked(bool(st.get("hotkey", True)))
+        hk.toggled.connect(self._toggle_hotkey)
         if pet.platform is not None:
             actions.addAction("⬇  Слезай с окна", pet.climb_down)
         m.addSeparator()
@@ -9248,12 +9254,6 @@ class NicholasApp(QObject):
         night.setCheckable(True)
         night.setChecked(bool(st.get("night_mode", True)))
         night.toggled.connect(lambda v: self._set("night_mode", v))
-        hk = m.addAction(f"Горячая клавиша {HOTKEY_TEXT} — записать" +
-                         (" (занята другой программой)" if self.hotkey is not None and not self.hotkey.ok and IS_WIN
-                          else ""))
-        hk.setCheckable(True)
-        hk.setChecked(bool(st.get("hotkey", True)))
-        hk.toggled.connect(self._toggle_hotkey)
         behavior = settings.addMenu("Поведение")
         social = behavior.addAction("Игра с курсором")
         social.setCheckable(True)
@@ -9340,7 +9340,7 @@ class NicholasApp(QObject):
         a.setChecked(bool(st.get("lc_hints", True)))
         a.toggled.connect(lambda v: self._set("lc_hints", v))
         lcm.addAction("Открыть LaptopCare", lambda: self.lc.open_tab(""))
-        a = m.addAction("Прятаться в полноэкранных приложениях")
+        a = settings.addAction("Прятаться в полноэкранных приложениях")
         a.setCheckable(True)
         a.setChecked(bool(st["hide_fullscreen"]))
         a.toggled.connect(lambda v: self._set("hide_fullscreen", v))
