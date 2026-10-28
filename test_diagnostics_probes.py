@@ -18,6 +18,9 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("Проверить микрофон", source)
         self.assertIn("waveInGetNumDevs", source)
         self.assertIn("timeout=7", source)
+        self.assertIn("deque(maxlen=12)", source)
+        self.assertIn("История проверок текущего окна", source)
+        self.assertIn("_probe_history.append", source)
 
     def test_no_background_capture_or_sensitive_output(self):
         source = ast.unparse(DIALOG)
