@@ -63,6 +63,30 @@ class PortableBuilderTests(unittest.TestCase):
             self.assertIn(" -I ", vbs)
             self.assertIn("Chr(34)", vbs)
 
+    def test_portable_includes_local_voice_assets_not_private_data(self):
+        voice = self.root / "NicholasVoice"
+        model = voice / "vosk-model-small-ru-0.22" / "am"
+        model.mkdir(parents=True)
+        (model / "final.mdl").write_bytes(b"example-model")
+        module = voice / "vendor" / "vosk"
+        module.mkdir(parents=True)
+        (module / "__init__.py").write_text("stub", encoding="utf-8")
+        (voice / "api.key").write_text("do-not-copy", encoding="utf-8")
+        archive = self.base / "bundle.zip"
+        portable.build(self.root, self.root / "Nicholas.py", archive, preflight=False)
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+            self.assertIn("Nicholas_Portable/NicholasVoice/vendor/vosk/__init__.py", names)
+            self.assertIn("Nicholas_Portable/NicholasVoice/vosk-model-small-ru-0.22/am/final.mdl", names)
+            self.assertFalse(any(n.endswith("api.key") for n in names))
+            self.assertFalse(any("/Data/Nicholas/npcore_link.json" in n for n in names))
+
+    def test_portable_rejects_partial_voice_assets(self):
+        voice = self.root / "NicholasVoice"
+        voice.mkdir()
+        with self.assertRaisesRegex(ValueError, "NicholasVoice"):
+            portable.build(self.root, self.root / "Nicholas.py", self.base / "bundle.zip", preflight=False)
+
     def test_does_not_modify_source(self):
         original = (self.runtime / "apps.json").read_bytes()
         portable.build(self.root, self.root / "Nicholas.py", self.base / "bundle.zip", preflight=False)

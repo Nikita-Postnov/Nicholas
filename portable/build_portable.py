@@ -53,7 +53,7 @@ README = '''Nicholas Portable — Windows x64
 2. Double-click Start_Nicholas.vbs. There is no console window.
 3. Configure NPCore pairing on this machine using a fresh pairing code.
 4. Keep Runtime and Nicholas.py together when moving the folder.
-
+5. If NicholasVoice is included, local wake-by-name recognition also works offline.\n
 The archive does NOT include personal settings, tokens, logs or saved sounds.
 Token encryption uses Windows DPAPI and is bound to a Windows user profile.
 Do not try to migrate npcore_link.json from another account or computer.
@@ -183,6 +183,14 @@ def build(launcher_root: Path, nicholas: Path, output: Path, *, preflight: bool 
         if _hash(stage / "Nicholas.py") != source_sha:
             raise OSError("Nicholas.py copy failed integrity check")
         shutil.copytree(runtime, stage / "Runtime", ignore=_skip_entry)
+        voice = nicholas.parent / "NicholasVoice"
+        if voice.exists():
+            if (not voice.is_dir() or voice.is_symlink() or
+                    not (voice / "vendor" / "vosk" / "__init__.py").is_file() or
+                    not (voice / "vosk-model-small-ru-0.22" / "am" / "final.mdl").is_file()):
+                raise ValueError("NicholasVoice is incomplete or unsafe")
+            _assert_no_links(voice)
+            shutil.copytree(voice, stage / "NicholasVoice", ignore=_skip_entry)
         (stage / "Start_Nicholas.vbs").write_text(LAUNCH_SCRIPT, encoding="utf-16")
         (stage / "README_PORTABLE.txt").write_text(README, encoding="utf-8-sig")
         (stage / "Data" / "Nicholas").mkdir(parents=True)
