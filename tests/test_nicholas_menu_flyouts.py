@@ -63,7 +63,7 @@ class NicholasMenuFlyoutTests(unittest.TestCase):
     def test_settings_flyout_preserves_all_marked_green_commands(self):
         self.assertEqual(labels("settings", "addMenu"), [
             "Болтливость", "Реплики", "Размер", "Гардероб",
-            "Поведение", "Звуки для спокойствия",
+            "Поведение", "Появление при запуске", "Звуки для спокойствия",
         ])
         self.assertIn("Карточка Николаса", call_code("settings", "addAction"))
         settings_actions = call_code("settings", "addAction")
@@ -82,7 +82,8 @@ class NicholasMenuFlyoutTests(unittest.TestCase):
             "Инерция одежды и ноутбука", "Комментировать мои программы",
         ):
             self.assertIn(name, behavior)
-        self.assertEqual(labels("behavior", "addMenu"), ["Появление при запуске"])
+        self.assertEqual(labels("behavior", "addMenu"), [])
+        self.assertEqual(labels("settings", "addMenu").count("Появление при запуске"), 1)
         code = ast.unparse(MENU)
         for key in ("social_gestures", "sound_effects", "inertia",
                     "entrance", "app_comments"):
