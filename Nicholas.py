@@ -9124,6 +9124,16 @@ CUSTOM_VOICE_ACTIONS = {
     "window_minimize": "Свернуть окно",
     "window_maximize": "Развернуть окно",
     "window_restore": "Восстановить окно",
+    "taskmgr": "Открыть диспетчер задач",
+    "settings": "Открыть параметры Windows",
+    "volume_up": "Увеличить громкость",
+    "volume_down": "Уменьшить громкость",
+    "volume_toggle": "Включить или выключить звук",
+    "focus_browser": "Переключиться на браузер",
+    "focus_code": "Переключиться на VS Code",
+    "media_play_pause": "Воспроизведение или пауза",
+    "media_next": "Следующий трек",
+    "media_previous": "Предыдущий трек",
 }
 
 
@@ -11224,6 +11234,56 @@ class NicholasApp(QObject):
         aliases[name] = actions[index]
         self._set("voice_aliases", aliases)
 
+    def _edit_voice_alias(self):
+        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
+        if not aliases:
+            russian_information(None, "Синонимы команд", "Сохранённых синонимов пока нет.")
+            return
+        ordered = sorted(aliases)
+        options = "\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
+                            for i, name in enumerate(ordered, 1))
+        selected, ok = russian_text_input(None, "Изменить синоним команды",
+            "Введи номер синонима для редактирования:\n" + options)
+        if not ok or not selected.strip().isascii() or not selected.strip().isdecimal():
+            return
+        index = int(selected.strip()) - 1
+        if not 0 <= index < len(ordered):
+            russian_warning(None, "Синонимы команд", "Неизвестный номер.")
+            return
+        old_name = ordered[index]
+        proposed, ok = russian_text_input(None, "Изменить фразу",
+            "Новая фраза (оставь пустой для сохранения прежней):")
+        if not ok:
+            return
+        new_name = " ".join(proposed.casefold().replace("ё", "е").split()) or old_name
+        if (normalize_voice_aliases({new_name: "calculator"}).get(new_name) is None
+                or (new_name != old_name and
+                    (new_name in aliases or parse_windows_pc_command(new_name) is not None
+                     or new_name in normalize_voice_macros(self.state.get("voice_macros", {}))))):
+            russian_warning(None, "Синонимы команд", "Недопустимая или уже занятая фраза.")
+            return
+        actions = list(CUSTOM_VOICE_ACTIONS)
+        choices = "\n".join(f"{i}. {CUSTOM_VOICE_ACTIONS[action]}"
+                            for i, action in enumerate(actions, 1))
+        answer, ok = russian_text_input(None, "Изменить действие",
+            "Номер нового действия (оставь пустым для сохранения прежнего):\n" + choices)
+        if not ok:
+            return
+        if answer.strip():
+            if not answer.strip().isascii() or not answer.strip().isdecimal():
+                russian_warning(None, "Синонимы команд", "Введи номер действия.")
+                return
+            action_index = int(answer.strip()) - 1
+            if not 0 <= action_index < len(actions):
+                russian_warning(None, "Синонимы команд", "Неизвестный номер действия.")
+                return
+            action = actions[action_index]
+        else:
+            action = aliases[old_name]
+        aliases.pop(old_name)
+        aliases[new_name] = action
+        self._set("voice_aliases", aliases)
+
     def _remove_voice_alias(self):
         aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
         if not aliases:
@@ -11536,9 +11596,10 @@ class NicholasApp(QObject):
             sensitivity_group.addAction(option)
         behavior.addAction("Добавить голосовой сценарий…", self._add_voice_macro)
         behavior.addAction("Удалить голосовой сценарий…", self._remove_voice_macro)
-        behavior.addAction("Добавить свою голосовую фразу…", self._add_voice_alias)
-        behavior.addAction("Удалить голосовую фразу…", self._remove_voice_alias)
-        behavior.addAction("Очистить свои голосовые фразы…", self._clear_voice_aliases)
+        behavior.addAction("Добавить синоним команды…", self._add_voice_alias)
+        behavior.addAction("Изменить синоним команды…", self._edit_voice_alias)
+        behavior.addAction("Удалить синоним команды…", self._remove_voice_alias)
+        behavior.addAction("Очистить синонимы команд…", self._clear_voice_aliases)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
         voice_menu = settings.addMenu("Голосовые ответы")
