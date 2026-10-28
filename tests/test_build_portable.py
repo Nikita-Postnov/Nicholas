@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -54,6 +55,15 @@ class PortableBuilderTests(unittest.TestCase):
             self.assertIn("Nicholas_Portable/Runtime/Lib/site-packages/PySide6/plugins/platforms/qwindows.dll", names)
             self.assertIn("Nicholas_Portable/Start_Nicholas.vbs", names)
             self.assertIn("Nicholas_Portable/README_PORTABLE.txt", names)
+            self.assertIn("Nicholas_Portable/portable-manifest.json", names)
+            manifest = portable.verify_portable_manifest(zf)
+            self.assertEqual(manifest["schema"], 1)
+            self.assertEqual(manifest["package"], "Nicholas_Portable")
+            files = {item["path"]: item for item in manifest["files"]}
+            self.assertEqual(files["Nicholas.py"]["sha256"], digest)
+            self.assertIn("Runtime/pythonw.exe", files)
+            self.assertIn("Runtime/python312.zip", files)
+            self.assertNotIn("Data/Nicholas/npcore_link.json", files)
             self.assertFalse(any("npcore_link.json" in name or "apps.json" in name or "token.sqlite3" in name or name.endswith("api.key") or ".env" in name or "__pycache__" in name for name in names))
             self.assertNotIn("actual-private-token", b"".join(zf.read(name) for name in names if name.endswith(".json")).decode("utf-8"))
             self.assertEqual(zf.read("Nicholas_Portable/Nicholas.py"), (self.root / "Nicholas.py").read_bytes())
@@ -62,6 +72,61 @@ class PortableBuilderTests(unittest.TestCase):
             self.assertIn("pythonw.exe", vbs)
             self.assertIn(" -I ", vbs)
             self.assertIn("Chr(34)", vbs)
+
+    def test_manifest_rejects_tampered_payload_with_valid_zip_crc(self):
+        original = self.base / "original.zip"
+        tampered = self.base / "tampered.zip"
+        portable.build(self.root, self.root / "Nicholas.py", original, preflight=False)
+        with zipfile.ZipFile(original) as src, zipfile.ZipFile(tampered, "w") as dest:
+            for item in src.infolist():
+                if item.is_dir():
+                    continue
+                payload = src.read(item.filename)
+                if item.filename == "Nicholas_Portable/Runtime/pythonw.exe":
+                    payload = b"attacker modified file, still valid CRC"
+                dest.writestr(item.filename, payload)
+        with zipfile.ZipFile(tampered) as src:
+            self.assertIsNone(src.testzip())
+            with self.assertRaisesRegex(ValueError, "size mismatch|checksum mismatch"):
+                portable.verify_portable_manifest(src)
+
+    def test_manifest_rejects_traversal_and_does_not_include_secrets(self):
+        original = self.base / "original.zip"
+        tampered = self.base / "unsafe.zip"
+        portable.build(self.root, self.root / "Nicholas.py", original, preflight=False)
+        manifest_name = "Nicholas_Portable/portable-manifest.json"
+        with zipfile.ZipFile(original) as src, zipfile.ZipFile(tampered, "w") as dest:
+            for item in src.infolist():
+                if item.is_dir():
+                    continue
+                payload = src.read(item.filename)
+                if item.filename == manifest_name:
+                    manifest = json.loads(payload)
+                    manifest["files"][0]["path"] = "../escape.py"
+                    payload = json.dumps(manifest).encode("utf-8")
+                dest.writestr(item.filename, payload)
+        with zipfile.ZipFile(tampered) as src:
+            with self.assertRaisesRegex(ValueError, "Unsafe"):
+                portable.verify_portable_manifest(src)
+        with zipfile.ZipFile(original) as src:
+            manifest = portable.verify_portable_manifest(src)
+            whole = json.dumps(manifest)
+            for name in ("npcore_link.json", "nicholas.json", "api.key",
+                         "actual-private-token", "personal-settings"):
+                self.assertNotIn(name, whole)
+
+    def test_manifest_rejects_extra_unlisted_payload(self):
+        original = self.base / "original.zip"
+        tampered = self.base / "extra.zip"
+        portable.build(self.root, self.root / "Nicholas.py", original, preflight=False)
+        with zipfile.ZipFile(original) as src, zipfile.ZipFile(tampered, "w") as dest:
+            for item in src.infolist():
+                if not item.is_dir():
+                    dest.writestr(item.filename, src.read(item.filename))
+            dest.writestr("Nicholas_Portable/extra.exe", "unexpected")
+        with zipfile.ZipFile(tampered) as src:
+            with self.assertRaisesRegex(ValueError, "unlisted components"):
+                portable.verify_portable_manifest(src)
 
     def test_portable_includes_local_voice_assets_not_private_data(self):
         voice = self.root / "NicholasVoice"
