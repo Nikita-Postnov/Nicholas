@@ -10828,6 +10828,7 @@ def allowed_program_for_phrase(text, entries):
     if not match:
         return None
     target = match.group(1).strip()
+    matches = []
     for program in normalize_allowed_programs(entries):
         if (target == program["name"].casefold().replace("ё", "е") or
                 target in program.get("aliases", []) or any(
@@ -10839,8 +10840,8 @@ def allowed_program_for_phrase(text, entries):
                     ("mozilla firefox", "firefox", "фаерфокс"),
                     ("visual studio code", "vs code", "вс код"),
                 ))):
-            return program
-    return None
+            matches.append(program)
+    return matches[0] if len(matches) == 1 else None
 
 
 
@@ -10855,10 +10856,12 @@ def allowed_program_focus_for_phrase(text, entries):
     match = re.fullmatch(r"(?:переключись на|перейди в|покажи)\s+(.+)", phrase)
     if not match:
         return None
+    matches = []
     for program in normalize_allowed_programs(entries):
-        if match.group(1).strip() == program["name"].casefold().replace("ё", "е"):
-            return program
-    return None
+        if (match.group(1).strip() == program["name"].casefold().replace("ё", "е") or
+                match.group(1).strip() in program.get("aliases", [])):
+            matches.append(program)
+    return matches[0] if len(matches) == 1 else None
 
 
 def focus_allowed_program_window(program, candidates):
@@ -10979,6 +10982,7 @@ class NicholasAllowedProgramsDialog(QDialog):
         others = [p for p in entries if p["name"] != selected]
         for alias in normalized:
             if (allowed_program_for_phrase("открой " + alias, others) is not None
+                    or allowed_program_focus_for_phrase("покажи " + alias, others) is not None
                     or parse_windows_pc_command("открой " + alias) is not None):
                 russian_warning(self, "Синонимы программы", "Фраза уже занята другим действием.")
                 return
