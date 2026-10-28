@@ -219,8 +219,7 @@ if sys.platform == "win32":
         kernel.CloseHandle(handle)
         if result != 0:
             pending.unlink(missing_ok=True)
-            pending.unlink(missing_ok=True)
-        sys.exit(2)
+            sys.exit(2)
     else:
         time.sleep(2)
 else:
@@ -231,6 +230,7 @@ else:
             break
         time.sleep(0.1)
     else:
+        pending.unlink(missing_ok=True)
         sys.exit(2)
 
 backup = target.with_name(target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
