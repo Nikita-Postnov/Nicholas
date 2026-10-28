@@ -3070,6 +3070,7 @@ def load_state() -> dict:
             st["stats"] = stats
     except (OSError, ValueError):
         pass
+    st["user_name"] = "Никита"
     if not st["first_seen"]:
         st["first_seen"] = dt.date.today().isoformat()
     st["transparency_mode"] = bool(st.get("transparency_mode", False))
@@ -9253,7 +9254,6 @@ class NicholasApp(QObject):
         a.setCheckable(True)
         a.setChecked(bool(st["hide_fullscreen"]))
         a.toggled.connect(lambda v: self._set("hide_fullscreen", v))
-        m.addAction("Как тебя зовут?…", self.ask_name)
         m.addSeparator()
         if pet.isVisible():
             m.addAction("Спрятать Николаса", pet.hide_pet)
@@ -9513,14 +9513,6 @@ class NicholasApp(QObject):
         self._set("weather_src", "city" if city else "auto")
         self._set("weather_on", True)
         self.weather.poll()
-
-    def ask_name(self) -> None:
-        name, ok = QInputDialog.getText(None, "Николас", "Как мне тебя называть?", text=self.state["user_name"])
-        if ok and name.strip():
-            self.state["user_name"] = name.strip()[:30]
-            save_state(self.state)
-            self.pet.start("wave")
-            self.pet.say("hello_day", force=True)
 
     def ask_birthday(self) -> None:
         cur = self.state.get("birthday") or ""
