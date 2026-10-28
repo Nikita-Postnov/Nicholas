@@ -11577,7 +11577,8 @@ class NicholasApp(QObject):
             dialog, "Переключение окна" if focus_only else "Запуск разрешённой программы",
             (f'Переключиться на окно «{label}»?\n\nФайл: {path}\n\n' if focus_only else
              f'Запустить «{label}»?\n\nФайл: {path}\n\n')
-            "Выполняется только выбранная программа без дополнительных аргументов.",
+            + ("Новая копия программы не запускается." if focus_only else
+               "Выполняется только выбранная программа без дополнительных аргументов."),
         ) == QMessageBox.StandardButton.Yes
         if not approved:
             message = "Переключение отменено." if focus_only else "Запуск программы отменён."
