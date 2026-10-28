@@ -67,7 +67,7 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import (QAbstractNativeEventFilter, QLibraryInfo, QLocale, QObject,
-                            QPoint, QPointF, QRectF, Qt, QTimer, QTranslator, Signal)
+                            QPoint, QPointF, QRectF, Qt, QTimer, QTranslator, Signal, QEvent)
     from PySide6.QtGui import (QActionGroup, QColor, QCursor, QFont, QFontMetricsF,
                                QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
                                QPolygonF, QTransform)
@@ -11130,6 +11130,25 @@ class NicholasOfflineQueueDialog(QDialog):
 
 
 
+class PersistentCheckMenuFilter(QObject):
+    def eventFilter(self, obj, event):
+        if not isinstance(obj, QMenu):
+            return False
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            action = obj.actionAt(event.pos())
+            if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
+                action.trigger()
+                return True
+        if kind == QEvent.Type.KeyPress and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            action = obj.activeAction()
+            if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
+                action.trigger()
+                return True
+        return False
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -11142,6 +11161,7 @@ class NicholasApp(QObject):
         self.pet.parent_app = self
         self._quitting = False
         self._github_update_busy = False
+        self._persistent_menu_filter = PersistentCheckMenuFilter(self)
         self.github_update_checked.connect(self._github_update_finished)
         self.watch = LauncherWatch(self)
         self.watch.gone.connect(self.quit)
@@ -11798,7 +11818,22 @@ class NicholasApp(QObject):
         m.addSeparator()
         m.addAction("Выход", self.quit_animated)
         self._fit_menu_widths(m)
+        self._install_persistent_menu_filter(m)
         return m
+
+    def _install_persistent_menu_filter(self, root: QMenu) -> None:
+        visited = set()
+        def visit(menu):
+            if id(menu) in visited:
+                return
+            visited.add(id(menu))
+            menu.removeEventFilter(self._persistent_menu_filter)
+            menu.installEventFilter(self._persistent_menu_filter)
+            for action in menu.actions():
+                child = action.menu()
+                if child is not None:
+                    visit(child)
+        visit(root)
 
     def update_from_github(self) -> None:
         if self._github_update_busy:
