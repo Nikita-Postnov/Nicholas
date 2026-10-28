@@ -9247,11 +9247,13 @@ def execute_windows_pc_command(action: str) -> str:
 
 #НП: Необязательная русская озвучка через локальный движок Windows/Qt; по умолчанию выключена.
 class NicholasSpeech(QObject):
+    #НП: Системная озвучка изолирована в дочернем процессе: сбой драйвера не закрывает Николаса.
     def __init__(self, app):
         super().__init__(app)
         self.app = app
         self.engine = None
         self.speech_type = None
+        self.process = None
         self.active = False
         self.chat = None
         self.wake_paused = False
@@ -9268,46 +9270,21 @@ class NicholasSpeech(QObject):
         return True
 
     def _ensure_engine(self) -> bool:
-        if self.engine is not None:
-            return True
         if not IS_WIN:
             self.problem = "Озвучивание доступно только в Windows."
             return False
-        try:
-            from PySide6.QtTextToSpeech import QTextToSpeech
-            if not QTextToSpeech.availableEngines():
-                self.problem = "В Portable Runtime нет доступного движка Qt TextToSpeech."
-                return False
-            engine = QTextToSpeech(self)
-            if engine.state() == QTextToSpeech.State.Error:
-                self.problem = "Windows не удалось запустить движок озвучивания."
-                engine.deleteLater()
-                return False
-            locales = engine.availableLocales()
-            russian = next((locale for locale in locales
-                            if locale.language() == QLocale.Language.Russian), None)
-            if russian is None:
-                self.problem = "В Windows отсутствует поддерживаемый русский голос."
-                engine.deleteLater()
-                return False
-            engine.setLocale(russian)
-            engine.setRate(max(-0.5, min(0.5, float(self.app.state.get("tts_rate", 0.0)))))
-            engine.setVolume(max(0.0, min(1.0, float(self.app.state.get("tts_volume", 0.8)))))
-            engine.stateChanged.connect(self._state_changed)
-            self.engine, self.speech_type = engine, QTextToSpeech
-            self.problem = ""
-            return True
-        except (ImportError, RuntimeError, ValueError, AttributeError) as exc:
-            self.problem = "Не удалось инициализировать озвучивание: " + str(exc)[:180]
-            log.warning("Nicholas TTS: %s", self.problem)
+        if not shutil.which("powershell.exe"):
+            self.problem = "Windows PowerShell не найден. Озвучивание отключено."
             return False
+        self.problem = ""
+        return True
 
     def speak(self, text: str, chat=None) -> bool:
         if not self.app.state.get("tts_on", False) or not isinstance(text, str) or not text.strip():
             return False
         if not self._ensure_engine():
             return False
-        spoken = re.sub(r"\s+", " ", re.sub(r"[*_\x60#|]+", " ", text)).strip()[:800]
+        spoken = re.sub(r"\\s+", " ", re.sub(r"[*_\\x60#|]+", " ", text)).strip()[:800]
         if not spoken:
             return False
         self.stop()
@@ -9319,32 +9296,58 @@ class NicholasSpeech(QObject):
         if wake is not None and chat is None and not wake.paused:
             wake.pause()
             self.wake_paused = True
-        self.active = True
+        encoded_text = base64.b64encode(spoken.encode("utf-8")).decode("ascii")
+        volume = int(max(0, min(100, 100 * float(self.app.state.get("tts_volume", 0.8)))))
+        rate = int(max(-10, min(10, 10 * float(self.app.state.get("tts_rate", 0.0)))))
+        script = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            "try { "
+            "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'ru-*' } | Select-Object -First 1; "
+            "if ($null -eq $v) { exit 3 }; "
+            "$s.SelectVoice($v.VoiceInfo.Name); "
+            f"$s.Volume = {volume}; $s.Rate = {rate}; "
+            f"$s.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_text}'))); "
+            "} finally { $s.Dispose() }"
+        )
+        encoded_script = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         try:
-            self.engine.say(spoken)
+            self.process = subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded_script],
+                shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+            self.active = True
+            QTimer.singleShot(200, self._check_process)
             return True
-        except (RuntimeError, ValueError) as exc:
-            self.problem = "Ошибка воспроизведения: " + str(exc)[:180]
+        except OSError as exc:
+            self.problem = "Не удалось запустить озвучивание: " + str(exc)[:180]
             self._release()
             return False
 
+    def _check_process(self):
+        if not self.active or self.process is None:
+            return
+        rc = self.process.poll()
+        if rc is None:
+            QTimer.singleShot(200, self._check_process)
+            return
+        if rc != 0:
+            self.problem = "Движок озвучивания завершился с ошибкой (код " + str(rc) + ")."
+            log.warning("Nicholas TTS: %s", self.problem)
+        self.process = None
+        self._release()
+
     def set_rate(self, value: float) -> None:
         self.app._set("tts_rate", value)
-        if self.engine is not None:
-            self.engine.setRate(value)
 
     def set_volume(self, value: float) -> None:
         self.app._set("tts_volume", value)
-        if self.engine is not None:
-            self.engine.setVolume(value)
 
     def _state_changed(self, state) -> None:
-        if self.speech_type is not None and state in (self.speech_type.State.Ready,
-                                                      self.speech_type.State.Error):
-            self._release()
+        pass
 
     def _release(self):
-        if not self.active:
+        if not self.active and not self.wake_paused and self.chat is None:
             return
         self.active = False
         chat, self.chat = self.chat, None
@@ -9357,8 +9360,12 @@ class NicholasSpeech(QObject):
             chat._resume_voice()
 
     def stop(self) -> None:
-        if self.engine is not None and self.active:
-            self.engine.stop()
+        process, self.process = self.process, None
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
         self._release()
 
 
