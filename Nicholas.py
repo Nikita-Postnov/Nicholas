@@ -8612,7 +8612,7 @@ class NPCoreTasksDialog(QDialog):
             b.clicked.connect(action)
             btns.addWidget(b)
         self.done_button = QPushButton("Отметить выполненной")
-        self.done_button.clicked.connect(self.done)
+        self.done_button.clicked.connect(self.complete_selected_task)
         btns.addWidget(self.done_button)
         lay.addLayout(btns)
         self.refresh()
@@ -8677,7 +8677,7 @@ class NPCoreTasksDialog(QDialog):
             self.status.setText("Создаю задачу…")
             self.app.companion.create(text.strip())
 
-    def done(self):
+    def complete_selected_task(self):
         current = self.list.currentItem()
         if current is None:
             self.status.setText("Выбери задачу из списка")
