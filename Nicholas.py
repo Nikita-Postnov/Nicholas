@@ -8323,7 +8323,7 @@ def _nicholas_wav_bytes(data: bytes, rate: int) -> bytes:
 
 def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float) -> bool:
     """Заканчиваем запись, когда после речи наступила достаточная тишина."""
-    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 1.0
+    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.7
 
 
 def _nicholas_record_microphone(stop: threading.Event) -> bytes:
