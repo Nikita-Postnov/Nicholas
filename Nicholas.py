@@ -11203,8 +11203,9 @@ class NicholasApp(QObject):
         if normalize_voice_aliases({name: "calculator"}).get(name) is None:
             russian_warning(None, "Голосовая фраза", "Используй от 3 до 48 букв, цифр или пробелов.")
             return
-        if parse_windows_pc_command(name) is not None:
-            russian_warning(None, "Голосовая фраза", "Эта фраза уже занята системной командой.")
+        if (parse_windows_pc_command(name) is not None or
+                name in normalize_voice_macros(self.state.get("voice_macros", {}))):
+            russian_warning(None, "Голосовая фраза", "Эта фраза уже занята системной командой или сценарием.")
             return
         options = "\n".join(f"{i}. {label}" for i, label in enumerate(CUSTOM_VOICE_ACTIONS.values(), 1))
         selected, ok = russian_text_input(None, "Действие голосовой фразы",

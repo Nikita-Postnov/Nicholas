@@ -38,6 +38,12 @@ class CustomVoiceAliasTests(unittest.TestCase):
         self.assertIn('self._set(\'voice_aliases\', aliases)', source)
         self.assertIn("StandardButton.No", source)
 
+    def test_custom_alias_cannot_shadow_saved_macro(self):
+        app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
+        method = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "_add_voice_alias")
+        code = ast.unparse(method)
+        self.assertIn("normalize_voice_macros(self.state.get('voice_macros', {}))", code)
+
     def test_settings_entrypoints_exist(self):
         app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
         names = {m.name for m in app.body if isinstance(m, ast.FunctionDef)}
