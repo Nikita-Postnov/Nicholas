@@ -3686,6 +3686,12 @@ URGENT_ACTS = {"fall", "oops", "dangle", "land", "crash", "dance", "jump", "caug
                "wake", "knuckles"}
 SEAT_TIME = 0.5            # сесть / встать, с
 TURN_TIME = 0.24           # повернуться из профиля в анфас и обратно, с
+
+
+def turn_body_width(progress: float) -> float:
+    """При повороте сохраняем объем силуэта: сжатие не превышает 16%."""
+    k = max(0.0, min(1.0, progress))
+    return 1.0 - 0.16 * math.sin(math.pi * k)
 LAP_SPOTS = {"hand_l", "hand_r", "ground", "open", "show", "tuck", "hug"}
 # формы кистей по занятиям (None — обычная); рука с ноутбуком всегда его держит
 HAND_SHAPES = {
@@ -6971,9 +6977,9 @@ class Pet(QWidget):
             if k >= 1.0:
                 self._turn = None
             elif k < 0.5:
-                return dc_replace(self._turn["old"], squeeze=1.0 - 0.9 * k)
+                return dc_replace(self._turn["old"], squeeze=turn_body_width(k))
             else:
-                pose.squeeze = 0.55 + 0.9 * (k - 0.5)
+                pose.squeeze = turn_body_width(k)
         self._shown_pose = pose
         return pose
 
