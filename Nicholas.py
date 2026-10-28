@@ -9246,6 +9246,17 @@ def execute_windows_pc_command(action: str) -> str:
 
 
 #НП: Необязательная русская озвучка через локальный движок Windows/Qt; по умолчанию выключена.
+def nicholas_piper_assets():
+    #НП: Нейросетевой голос не требует установки в систему, файлы остаются рядом со скриптом.
+    folder = SCRIPT_PATH.parent / "NicholasVoice" / "Piper"
+    exe = folder / "piper.exe"
+    model = folder / "voices" / "ru_RU-dmitri-medium.onnx"
+    config = Path(str(model) + ".json")
+    if not all(path.is_file() for path in (exe, model, config)):
+        return None
+    return exe, model
+
+
 class NicholasSpeech(QObject):
     #НП: Системная озвучка изолирована в дочернем процессе: сбой драйвера не закрывает Николаса.
     def __init__(self, app):
@@ -9299,7 +9310,26 @@ class NicholasSpeech(QObject):
         encoded_text = base64.b64encode(spoken.encode("utf-8")).decode("ascii")
         volume = int(max(0, min(100, 100 * float(self.app.state.get("tts_volume", 0.8)))))
         rate = int(max(-10, min(10, 10 * float(self.app.state.get("tts_rate", 0.0)))))
-        script = (
+        piper = nicholas_piper_assets()
+        if piper is not None:
+            exe64 = base64.b64encode(str(piper[0]).encode("utf-8")).decode("ascii")
+            model64 = base64.b64encode(str(piper[1]).encode("utf-8")).decode("ascii")
+            script = (
+                "$ErrorActionPreference = 'Stop'; "
+                "$decode = { param($v) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v)) }; "
+                f"$exe = & $decode '{exe64}'; $model = & $decode '{model64}'; "
+                f"$text = & $decode '{encoded_text}'; "
+                "$wav = Join-Path $env:TEMP ('nicholas-voice-' + [guid]::NewGuid().ToString('N') + '.wav'); "
+                "try { "
+                "$text | & $exe --model $model --output_file $wav; "
+                "if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $wav)) { exit 4 }; "
+                "Add-Type -AssemblyName System; "
+                "$player = New-Object System.Media.SoundPlayer($wav); "
+                "$player.PlaySync(); "
+                "} finally { Remove-Item -LiteralPath $wav -Force -ErrorAction SilentlyContinue }"
+            )
+        else:
+            script = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
             "try { "
@@ -9309,7 +9339,7 @@ class NicholasSpeech(QObject):
             f"$s.Volume = {volume}; $s.Rate = {rate}; "
             f"$s.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_text}'))); "
             "} finally { $s.Dispose() }"
-        )
+            )
         encoded_script = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         try:
             self.process = subprocess.Popen(
