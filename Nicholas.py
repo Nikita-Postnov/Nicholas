@@ -9818,7 +9818,7 @@ class NPCoreChatDialog(QDialog):
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
-        action = parse_windows_pc_command(text, self.app.state.get("voice_aliases", {})) if action_override is None else action_override
+        action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
