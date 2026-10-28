@@ -10201,6 +10201,104 @@ class WorkstationHandoverDialog(QDialog):
 
 
 
+#НП: Диагностика читает только состояния компонентов, без токенов и содержимого записей NPCore.
+def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[str, str]]:
+    if now is None:
+        now = time.time()
+    link = app.rem
+    names = {"ok": "Соединение установлено", "off": "Не подключён",
+             "auth": "Требуется переподключение", "old": "Нужна новая версия сервера",
+             "net": "Нет связи с сервером", "err": "Ошибка связи"}
+    connected = bool(link.connected)
+    status = names.get(str(link.status), "Требует проверки") if connected else "Не подключён"
+    last_ok = getattr(link, "last_ok", 0)
+    recent = (f"{int(now - last_ok)} с назад"
+              if type(last_ok) in (int, float) and 0 < last_ok <= now
+              else "Нет успешного ответа в текущем сеансе")
+    if not app.state.get("wake_by_name", False):
+        voice = "Отключена пользователем"
+    elif app.wake.installing:
+        voice = "Установка модели"
+    elif not wake_assets_present():
+        voice = "Отсутствует локальная модель"
+    elif app.wake.failed:
+        voice = "Приостановлена после ошибок"
+    elif app.wake.paused:
+        voice = "На паузе (диалог или другое действие)"
+    else:
+        voice = "Включена"
+    hotkey = getattr(app, "hotkey", None)
+    if not app.state.get("hotkey", False):
+        key = "Выключена"
+    elif hotkey is None:
+        key = "Не зарегистрирована"
+    elif hotkey.ok:
+        key = "Зарегистрирована"
+    else:
+        key = "Занята другой программой"
+    script_mode = not getattr(sys, "frozen", False) and SCRIPT_PATH.name.casefold() == "nicholas.py"
+    update_status = ("Доступно при подключении NPCore" if connected else
+                     "Нужно подключение к NPCore") if script_mode else "Недоступно для данного способа запуска"
+    error_file = SCRIPT_PATH.with_name("Nicholas-update-error.txt")
+    return [
+        ("Операционная система", "Windows" if IS_WIN else "Другая ОС"),
+        ("Python", f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"),
+        ("Переносимый Runtime", "Найден" if (ROOT / "Runtime" / "pythonw.exe").is_file()
+                                  else "Не найден рядом с приложением"),
+        ("NPCore", status),
+        ("Последний успешный ответ NPCore", recent),
+        ("Активация по имени", voice),
+        ("Горячая клавиша", key),
+        ("Обновление Nicholas", update_status),
+        ("Процесс обновления", "Выполняется" if app._github_update_busy else "Не выполняется"),
+        ("Предыдущая ошибка обновления", "Есть локальный отчёт" if error_file.is_file() else "Нет отчёта"),
+    ]
+
+
+class NicholasDiagnosticsDialog(QDialog):
+    def __init__(self, app):
+        super().__init__(None)
+        self.app = app
+        self.setWindowTitle("Николас · Диагностика")
+        self.resize(670, 480)
+        self.setStyleSheet("""
+            QDialog {background:#10161d;color:#e6edf3;}
+            QLabel {color:#e6edf3;}
+            QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;
+                            border-radius:5px;padding:10px;font-size:13px;}
+            QPushButton {background:#223a33;color:white;border:1px solid #4ade80;
+                         border-radius:5px;padding:8px;}
+        """)
+        layout = QVBoxLayout(self)
+        heading = QLabel("Состояние компонентов Nicholas")
+        heading.setStyleSheet("font-size:16px;font-weight:600;color:#4ade80;")
+        layout.addWidget(heading)
+        message = QLabel("Последнее известное состояние. Диагностика не отправляет "
+                         "данные на сервер и не выполняет новых сетевых запросов.")
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        self.report = QPlainTextEdit(self)
+        self.report.setReadOnly(True)
+        layout.addWidget(self.report)
+        actions = QHBoxLayout()
+        refresh = QPushButton("Обновить")
+        refresh.clicked.connect(self.refresh_report)
+        actions.addWidget(refresh)
+        copy = QPushButton("Скопировать отчёт")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.report.toPlainText()))
+        actions.addWidget(copy)
+        actions.addStretch(1)
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.accept)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+        self.refresh_report()
+
+    def refresh_report(self):
+        rows = nicholas_diagnostic_lines(self.app)
+        self.report.setPlainText("\n".join(f"{title}: {value}" for title, value in rows))
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -10437,6 +10535,7 @@ class NicholasApp(QObject):
         m.addSeparator()
         settings = m.addMenu("Настройки Николаса")
         settings.addAction("Карточка Николаса…", self.show_stats)
+        settings.addAction("Диагностика Николаса…", self.show_diagnostics)
         chat = settings.addMenu("Болтливость")
         g1 = QActionGroup(chat)
         for lvl, name in ((0, "Молчун — только важное"), (1, "Обычный"), (2, "Болтун")):
@@ -10993,6 +11092,9 @@ class NicholasApp(QObject):
 
     def show_stats(self) -> None:
         StatsDialog(self.pet).exec()
+
+    def show_diagnostics(self) -> None:
+        NicholasDiagnosticsDialog(self).exec()
 
     def _on_conn(self) -> None:
         sock = self.server.nextPendingConnection()
