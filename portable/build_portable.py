@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -161,6 +162,86 @@ def _hash(file: Path) -> str:
     return dig.hexdigest()
 
 
+MANIFEST_FILENAME = "portable-manifest.json"
+MANIFEST_SCHEMA = 1
+
+
+def make_portable_manifest(stage: Path) -> dict:
+    """Manifest contains only deployable files and excludes all mutable user data."""
+    files = []
+    for path in sorted(stage.rglob("*")):
+        if not path.is_file() or path.relative_to(stage).as_posix() == MANIFEST_FILENAME:
+            continue
+        relative = path.relative_to(stage).as_posix()
+        if relative == "Data" or relative.startswith("Data/"):
+            raise ValueError("Personal data cannot be included in a portable update")
+        if path.is_symlink():
+            raise ValueError("Portable update manifest cannot include symlinks")
+        files.append({"path": relative, "size": path.stat().st_size,
+                      "sha256": _hash(path)})
+    if not files or len(files) > 20000:
+        raise ValueError("Invalid number of portable files")
+    return {"schema": MANIFEST_SCHEMA, "package": "Nicholas_Portable",
+            "files": files}
+
+
+def verify_portable_manifest(archive: zipfile.ZipFile) -> dict:
+    """Verify every packaged file against the manifest; this is not a signature."""
+    prefix = "Nicholas_Portable/"
+    name = prefix + MANIFEST_FILENAME
+    all_names = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+    if len(all_names) != len(set(all_names)):
+        raise ValueError("Portable archive contains duplicate entries")
+    if name not in all_names:
+        raise ValueError("Portable archive is missing its component manifest")
+    info = archive.getinfo(name)
+    if info.file_size > 5 * 1024 * 1024:
+        raise ValueError("Portable component manifest is too large")
+    try:
+        manifest = json.loads(archive.read(name).decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("Invalid Portable component manifest") from exc
+    if (not isinstance(manifest, dict) or type(manifest.get("schema")) is not int
+            or manifest["schema"] != MANIFEST_SCHEMA
+            or manifest.get("package") != "Nicholas_Portable"
+            or not isinstance(manifest.get("files"), list)
+            or not 1 <= len(manifest["files"]) <= 20000):
+        raise ValueError("Unsupported Portable manifest")
+    expected = set()
+    for entry in manifest["files"]:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid Portable manifest file entry")
+        relative, digest, size = entry.get("path"), entry.get("sha256"), entry.get("size")
+        if (not isinstance(relative, str) or not relative or
+                relative.startswith("/") or "\\" in relative or
+                any(part in ("", ".", "..") for part in relative.split("/")) or
+                relative.startswith("Data/") or relative == "Data" or
+                relative == MANIFEST_FILENAME or
+                not isinstance(digest, str) or len(digest) != 64 or
+                any(c not in "0123456789abcdef" for c in digest) or
+                type(size) is not int or not 0 <= size <= 8 * 1024**3):
+            raise ValueError("Unsafe Portable manifest entry")
+        full = prefix + relative
+        if full in expected or full not in all_names:
+            raise ValueError("Missing or duplicated Portable component")
+        expected.add(full)
+        entry_info = archive.getinfo(full)
+        if entry_info.file_size != size:
+            raise ValueError("Portable component size mismatch: " + relative)
+        calc = hashlib.sha256()
+        with archive.open(entry_info) as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                calc.update(block)
+        if calc.hexdigest() != digest:
+            raise ValueError("Portable component checksum mismatch: " + relative)
+    if set(all_names) != expected | {name}:
+        raise ValueError("Portable archive contains unlisted components")
+    if not {prefix + "Nicholas.py", prefix + "Runtime/pythonw.exe"} <= expected:
+        raise ValueError("Portable manifest does not include required launch files")
+    return manifest
+
+
+
 def build(launcher_root: Path, nicholas: Path, output: Path, *, preflight: bool = True) -> tuple[Path, str]:
     root, runtime = validate_layout(launcher_root, nicholas)
     if sys.platform != "win32" and preflight:
@@ -193,6 +274,9 @@ def build(launcher_root: Path, nicholas: Path, output: Path, *, preflight: bool 
             shutil.copytree(voice, stage / "NicholasVoice", ignore=_skip_entry)
         (stage / "Start_Nicholas.vbs").write_text(LAUNCH_SCRIPT, encoding="utf-16")
         (stage / "README_PORTABLE.txt").write_text(README, encoding="utf-8-sig")
+        manifest = make_portable_manifest(stage)
+        (stage / MANIFEST_FILENAME).write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (stage / "Data" / "Nicholas").mkdir(parents=True)
         fd, tmp_zip = tempfile.mkstemp(prefix="nicholas_", suffix=".zip", dir=out.parent)
         os.close(fd)
@@ -211,6 +295,7 @@ def build(launcher_root: Path, nicholas: Path, output: Path, *, preflight: bool 
                     raise OSError("Runtime/pythonw.exe missing from finished archive")
                 if hashlib.sha256(check.read("Nicholas_Portable/Nicholas.py")).hexdigest() != source_sha:
                     raise OSError("Nicholas.py checksum mismatch inside finished archive")
+                verify_portable_manifest(check)
             os.replace(tmp_zip, out)
         finally:
             if os.path.exists(tmp_zip):
