@@ -63,7 +63,7 @@ class NicholasMenuFlyoutTests(unittest.TestCase):
     def test_settings_flyout_preserves_all_marked_green_commands(self):
         self.assertEqual(labels("settings", "addMenu"), [
             "Болтливость", "Реплики", "Размер", "Гардероб",
-            "Поведение", "Появление при запуске", "Звуки для спокойствия",
+            "Поведение", "Голосовые ответы", "Появление при запуске", "Звуки для спокойствия",
         ])
         self.assertIn("Карточка Николаса", call_code("settings", "addAction"))
         settings_actions = call_code("settings", "addAction")
