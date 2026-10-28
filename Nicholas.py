@@ -8582,6 +8582,7 @@ class NicholasWakeListener(QObject):
     notice = Signal(str)
     installed = Signal(str)
     healthy = Signal()
+    observed = Signal(bool)
 
     def __init__(self, app):
         super().__init__(app)
@@ -8594,11 +8595,23 @@ class NicholasWakeListener(QObject):
         self.installing = False
         self._fails = 0
         self._retry_at = 0.0
+        self.capture_count = 0
+        self.wake_count = 0
+        self.last_capture_at = 0.0
+        self.last_wake_at = 0.0
+        self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
 
     def set_status(self, status: str):
         self.status = status
+
+    def _on_observed(self, detected: bool):
+        self.capture_count += 1
+        self.last_capture_at = time.time()
+        if detected:
+            self.wake_count += 1
+            self.last_wake_at = self.last_capture_at
 
     def _reset_failures(self):
         self._fails = 0
@@ -8676,7 +8689,9 @@ class NicholasWakeListener(QObject):
                     segments.append(str(final.get("text") or ""))
                     words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
-                if contains_nicholas_wake(phrase):
+                heard_name = contains_nicholas_wake(phrase)
+                self.observed.emit(heard_name)
+                if heard_name:
                     #НП: Только пост-активационная часть либо пустая запись, без утечки фоновой речи.
                     command_audio = trim_nicholas_wake_audio(wav, words)
                     stop.set()
@@ -10388,6 +10403,9 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("NPCore", status),
         ("Последний успешный ответ NPCore", recent),
         ("Активация по имени", voice),
+        ("Завершённых записей в этом сеансе", str(getattr(app.wake, "capture_count", 0))),
+        ("Распознанных обращений в этом сеансе", str(getattr(app.wake, "wake_count", 0))),
+        ("Последнее распознанное обращение", dt.datetime.fromtimestamp(app.wake.last_wake_at).strftime("%H:%M:%S") if getattr(app.wake, "last_wake_at", 0) else "Нет"),
         ("Горячая клавиша", key),
         ("Обновление Nicholas", update_status),
         ("Процесс обновления", "Выполняется" if app._github_update_busy else "Не выполняется"),
