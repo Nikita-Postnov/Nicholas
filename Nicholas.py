@@ -10497,6 +10497,8 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("NPCore", status),
         ("Последний успешный ответ NPCore", recent),
         ("Активация по имени", voice),
+        ("Чувствительность микрофона", {"high": "Высокая", "normal": "Обычная", "low": "Низкая"}.get(app.state.get("mic_sensitivity", "normal"), "Обычная")),
+        ("Ошибок микрофона подряд", str(getattr(app.wake, "_fails", 0))),
         ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
         ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
         ("Последнее распознавание", dt.datetime.fromtimestamp(app.wake.last_wake_at).strftime("%H:%M:%S") if getattr(app.wake, "last_wake_at", 0) else "Нет"),
