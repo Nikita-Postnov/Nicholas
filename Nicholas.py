@@ -45,6 +45,7 @@ import ctypes
 import ctypes.wintypes
 import datetime as dt
 import json
+import hashlib
 import logging
 import math
 import os
@@ -130,6 +131,139 @@ def launcher_root() -> Path:
 ROOT = launcher_root()
 RUNTIME_DIR = ROOT / "Runtime"
 DATA_DIR = Path(os.environ.get("NICHOLAS_DATA") or ROOT / "Data" / APP_NAME)
+
+
+#НП: Обновления приватного Nicholas через GitHub CLI без хранения токенов в коде.
+NICHOLAS_GITHUB_API = "repos/Nikita-Postnov/Nicholas/contents/Nicholas.py?ref=main"
+
+
+def fetch_nicholas_github_source() -> bytes:
+    gh = shutil.which("gh")
+    if not gh and IS_WIN:
+        for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+            if root:
+                candidate = Path(root) / "GitHub CLI" / "gh.exe"
+                if candidate.is_file():
+                    gh = str(candidate)
+                    break
+    if not gh:
+        raise RuntimeError("Не найден GitHub CLI (gh). Установи его командой winget install --id GitHub.cli, затем выполни gh auth login.")
+    kw = {"creationflags": CREATE_NO_WINDOW} if IS_WIN else {}
+    try:
+        result = subprocess.run(
+            [gh, "api", "-X", "GET", NICHOLAS_GITHUB_API],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, timeout=40, **kw,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Не удалось обратиться к GitHub: " + str(exc)) from exc
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace").strip()[:400]
+        raise RuntimeError("GitHub недоступен. Проверь gh auth status или выполни gh auth login. " + detail)
+    try:
+        info = json.loads(result.stdout.decode("utf-8"))
+        if info.get("encoding") != "base64" or not isinstance(info.get("content"), str):
+            raise ValueError("GitHub вернул неподдерживаемый формат")
+        content = base64.b64decode(info["content"], validate=False)
+        actual_sha = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
+        if actual_sha != info.get("sha"):
+            raise ValueError("контрольная сумма GitHub не совпадает")
+        validate_nicholas_source(content)
+        return content
+    except (ValueError, KeyError, UnicodeError, TypeError, SyntaxError) as exc:
+        raise RuntimeError("Получен некорректный файл Nicholas.py: " + str(exc)) from exc
+
+
+def validate_nicholas_source(content: bytes) -> None:
+    if not 100_000 <= len(content) <= 1_250_000:
+        raise ValueError("неожиданный размер Nicholas.py")
+    source = content.decode("utf-8-sig")
+    if ('APP_NAME = "Nicholas"' not in source or
+            "class NicholasApp(QObject):" not in source or
+            'if __name__ == "__main__":' not in source):
+        raise ValueError("файл не похож на Nicholas.py")
+    compile(source, "Nicholas.py", "exec")
+
+
+def stage_nicholas_update(target: Path, content: bytes) -> Path:
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix=".Nicholas-update-", suffix=".tmp", dir=str(target.parent))
+    pending = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        return pending
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+
+
+#НП: Скрытый процесс ждёт завершения Николаса и перезапускает обновлённый файл.
+NICHOLAS_UPDATE_HELPER = r'''
+import ctypes
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+pid = int(sys.argv[1])
+target = Path(sys.argv[2])
+pending = Path(sys.argv[3])
+expected = sys.argv[4]
+executable = sys.argv[5]
+argc = int(sys.argv[6])
+args = sys.argv[7:7 + argc]
+if sys.platform == "win32":
+    kernel = ctypes.windll.kernel32
+    handle = kernel.OpenProcess(0x00100000, False, pid)
+    if handle:
+        result = kernel.WaitForSingleObject(handle, 30000)
+        kernel.CloseHandle(handle)
+        if result != 0:
+            sys.exit(2)
+    else:
+        time.sleep(2)
+else:
+    for _ in range(300):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit(2)
+
+backup = target.with_name(target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
+try:
+    if hashlib.sha256(pending.read_bytes()).hexdigest() != expected:
+        raise RuntimeError("Контрольная сумма подготовленного обновления не совпала")
+    if backup.exists():
+        raise RuntimeError("Резервная копия уже существует")
+    shutil.copy2(target, backup)
+    os.replace(pending, target)
+    flags = 0x08000000 if sys.platform == "win32" else 0
+    subprocess.Popen([executable, str(target), *args],
+                     cwd=str(target.parent), close_fds=True, creationflags=flags)
+except Exception as exc:
+    try:
+        if backup.is_file():
+            shutil.copy2(backup, target)
+    except Exception:
+        pass
+    try:
+        target.with_name("Nicholas-update-error.txt").write_text(str(exc), encoding="utf-8")
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, "Не удалось обновить Николаса: " + str(exc),
+                                          "Обновление Nicholas", 0x10)
+    sys.exit(1)
+'''
 
 
 def run_cmd(args: list[str], timeout: float = 60) -> tuple[int, str]:
@@ -8612,7 +8746,7 @@ class NPCoreTasksDialog(QDialog):
             b.clicked.connect(action)
             btns.addWidget(b)
         self.done_button = QPushButton("Отметить выполненной")
-        self.done_button.clicked.connect(self.done)
+        self.done_button.clicked.connect(self.complete_selected_task)
         btns.addWidget(self.done_button)
         lay.addLayout(btns)
         self.refresh()
@@ -8677,7 +8811,7 @@ class NPCoreTasksDialog(QDialog):
             self.status.setText("Создаю задачу…")
             self.app.companion.create(text.strip())
 
-    def done(self):
+    def complete_selected_task(self):
         current = self.list.currentItem()
         if current is None:
             self.status.setText("Выбери задачу из списка")
@@ -8845,6 +8979,8 @@ class NPCoreCompanion(QObject):
 
 
 class NicholasApp(QObject):
+    github_update_checked = Signal(object, str)
+
     def __init__(self, server: QLocalServer, launcher: tuple[int, int] | None):
         super().__init__()
         self.server = server
@@ -8853,6 +8989,8 @@ class NicholasApp(QObject):
         self.pet = Pet(self.state, self.probe)
         self.pet.parent_app = self
         self._quitting = False
+        self._github_update_busy = False
+        self.github_update_checked.connect(self._github_update_finished)
         self.watch = LauncherWatch(self)
         self.watch.gone.connect(self.quit)
         if launcher:
@@ -9128,8 +9266,83 @@ class NicholasApp(QObject):
             m.addAction("Спрятать Николаса", pet.hide_pet)
         else:
             m.addAction("Показать Николаса", pet.show_pet)
+        update_action = m.addAction("🔄  Обновить с GitHub", self.update_from_github)
+        update_action.setEnabled(not self._github_update_busy)
+        m.addSeparator()
         m.addAction("Выход", self.quit_animated)
         return m
+
+    def update_from_github(self) -> None:
+        if self._github_update_busy:
+            return
+        if getattr(sys, "frozen", False) or SCRIPT_PATH.name.casefold() != "nicholas.py":
+            QMessageBox.warning(None, "Обновление Николаса",
+                                "Автообновление доступно для Nicholas.py, запущенного через Python/Choice.")
+            return
+        self._github_update_busy = True
+        if self.tray:
+            self.tray.showMessage("Николас", "Проверяю обновление в GitHub…",
+                                  QSystemTrayIcon.MessageIcon.Information, 3500)
+        threading.Thread(target=self._github_update_worker, daemon=True).start()
+
+    def _github_update_worker(self) -> None:
+        try:
+            self.github_update_checked.emit(fetch_nicholas_github_source(), "")
+        except Exception as exc:
+            self.github_update_checked.emit(None, str(exc))
+
+    def _github_update_finished(self, content: bytes | None, error: str) -> None:
+        self._github_update_busy = False
+        if error:
+            QMessageBox.warning(None, "Обновление Николаса", error)
+            return
+        if content is None:
+            QMessageBox.warning(None, "Обновление Николаса", "Не удалось получить Nicholas.py.")
+            return
+        try:
+            if hashlib.sha256(SCRIPT_PATH.read_bytes()).digest() == hashlib.sha256(content).digest():
+                QMessageBox.information(None, "Обновление Николаса", "Уже установлена актуальная версия из main.")
+                return
+            choice = QMessageBox.question(
+                None, "Обновление Николаса",
+                "Загружена другая версия Nicholas.py из приватного GitHub (ветка main).\n\n"
+                "Заменить текущий файл? Будет создана резервная копия, затем Николас перезапустится.\n"
+                "Настройки и данные NPCore не удаляются.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+            pending = stage_nicholas_update(SCRIPT_PATH, content)
+            args = [arg for arg in sys.argv[1:] if not arg.startswith("--launcher=")]
+            spec = self.watch.spec or launcher_from_args(sys.argv[1:])
+            args.extend(launcher_arg(spec))
+            cmd = [sys.executable, "-c", NICHOLAS_UPDATE_HELPER,
+                   str(os.getpid()), str(SCRIPT_PATH), str(pending),
+                   hashlib.sha256(content).hexdigest(), sys.executable,
+                   str(len(args)), *args]
+            flags = (CREATE_NO_WINDOW | 0x01000000) if IS_WIN else 0
+            try:
+                if IS_WIN:
+                    try:
+                        subprocess.Popen(cmd, cwd=str(SCRIPT_PATH.parent),
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags)
+                    except OSError:
+                        subprocess.Popen(cmd, cwd=str(SCRIPT_PATH.parent),
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, close_fds=True, creationflags=CREATE_NO_WINDOW)
+                else:
+                    subprocess.Popen(cmd, cwd=str(SCRIPT_PATH.parent),
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, close_fds=True)
+            except Exception:
+                pending.unlink(missing_ok=True)
+                raise
+            self.quit()
+        except Exception as exc:
+            QMessageBox.critical(None, "Обновление Николаса",
+                                 "Не удалось подготовить обновление: " + str(exc))
 
     def _set(self, key: str, value) -> None:
         self.state[key] = value
