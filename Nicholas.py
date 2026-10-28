@@ -157,7 +157,7 @@ def fetch_nicholas_github_source() -> bytes:
         if not isinstance(data, dict) or not data.get("ok") or data.get("encoding") != "base64":
             raise ValueError("unexpected server response")
         content = base64.b64decode(data["content"], validate=True)
-        actual_sha = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\\x00" + content).hexdigest()
+        actual_sha = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
         if actual_sha != data.get("sha"):
             raise ValueError("blob digest mismatch")
         validate_nicholas_source(content)
