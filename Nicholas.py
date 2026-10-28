@@ -9097,7 +9097,7 @@ def execute_windows_pc_command(action: str) -> str:
             code = {"volume_up": 0xAF, "volume_down": 0xAE, "volume_toggle": 0xAD,
                     "media_play_pause": 0xB3, "media_next": 0xB0,
                     "media_previous": 0xB1}[action]
-            for _ in range(3 if action != "volume_toggle" else 1):
+            for _ in range(3 if action in ("volume_up", "volume_down") else 1):
                 key(code, True)
                 key(code, False)
     elif action in ("window_minimize", "window_maximize", "window_restore",
