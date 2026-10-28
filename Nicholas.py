@@ -9316,6 +9316,8 @@ class NicholasSpeech(QObject):
             model64 = base64.b64encode(str(piper[1]).encode("utf-8")).decode("ascii")
             script = (
                 "$ErrorActionPreference = 'Stop'; "
+                "[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false); "
+                "$OutputEncoding = [Console]::OutputEncoding; "
                 "$decode = { param($v) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v)) }; "
                 f"$exe = & $decode '{exe64}'; $model = & $decode '{model64}'; "
                 f"$text = & $decode '{encoded_text}'; "
