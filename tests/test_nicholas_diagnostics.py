@@ -91,8 +91,14 @@ class DiagnosticsTests(unittest.TestCase):
         for text in ("Обновить", "Скопировать отчёт", "Закрыть",
                      "nicholas_diagnostic_lines(self.app)"):
             self.assertIn(text, source)
-        self.assertNotIn("http_json(", source)
-        self.assertNotIn("self.app.rem.link", source)
+        constructor = next(n for n in DIALOG.body if isinstance(n, ast.FunctionDef)
+                           and n.name == "__init__")
+        self.assertNotIn("http_json(", ast.unparse(constructor))
+        self.assertNotIn("self.app.rem.link", ast.unparse(constructor))
+        network = next(n for n in DIALOG.body if isinstance(n, ast.FunctionDef)
+                       and n.name == "check_network")
+        self.assertIn("http_json(", ast.unparse(network))
+        self.assertIn("_start_probe", ast.unparse(network))
 
 
 if __name__ == "__main__":
