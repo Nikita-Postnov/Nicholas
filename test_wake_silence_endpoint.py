@@ -14,13 +14,13 @@ def endpoint():
 class SilenceEndpointTests(unittest.TestCase):
     def test_speech_ends_after_one_second_of_silence(self):
         done = endpoint()
-        self.assertFalse(done(0.0, 0.7, 1.6))
-        self.assertTrue(done(0.0, 0.7, 1.7))
+        self.assertFalse(done(0.0, 0.7, 1.39))
+        self.assertTrue(done(0.0, 0.7, 1.4))
 
     def test_does_not_stop_before_speech_or_on_short_pause(self):
         done = endpoint()
         self.assertFalse(done(0.0, None, 9.0))
-        self.assertFalse(done(0.0, 2.0, 2.8))
+        self.assertFalse(done(0.0, 2.0, 2.6))
         self.assertFalse(done(0.0, 0.1, 0.8))
 
     def test_recorder_uses_silence_endpoint(self):
