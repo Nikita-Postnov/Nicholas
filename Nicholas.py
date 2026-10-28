@@ -9452,6 +9452,168 @@ class NPCoreCompanion(QObject):
                                           text[:220], QSystemTrayIcon.MessageIcon.Information, 12000)
 
 
+
+#НП: Безопасная подготовка корпоративного ПК к сдаче без удаления рабочих данных.
+HANDOVER_ITEMS = (
+    "Проверены личные файлы; нужное сохранено с разрешения работодателя",
+    "Выполнен выход из личных аккаунтов и браузерной синхронизации",
+    "Отключена личная привязка NPCore",
+    "Проверены личные данные Николаса и другие персональные программы",
+    "Корпоративные документы и средства защиты оставлены нетронутыми",
+    "Передача компьютера согласована с ИТ-отделом",
+)
+
+
+def handover_report(checked: dict[str, bool], *, connected: bool) -> str:
+    lines = ["ПОДГОТОВКА ПК К СДАЧЕ", "Чек-лист самопроверки — не подтверждает очистку Windows.", ""]
+    lines += [("[x] " if checked.get(item, False) else "[ ] ") + item for item in HANDOVER_ITEMS]
+    lines += ["", "NPCore: " + ("подключён" if connected else "локально отключён"),
+              "При отсутствии интернета отзыв токена на сервере необходимо проверить отдельно.",
+              "Удаление корпоративных данных и сброс Windows — только через ИТ-службу."]
+    return "\n".join(lines)
+
+
+class WorkstationHandoverDialog(QDialog):
+    def __init__(self, app):
+        super().__init__(None)
+        self.app = app
+        self.setWindowTitle("Николас · Подготовка ПК к сдаче")
+        self.resize(720, 610)
+        self.setMinimumWidth(560)
+        self.setStyleSheet("""
+            QDialog {background:#10161d;color:#e6edf3;}
+            QLabel, QCheckBox {color:#e6edf3;font-size:12px;}
+            QCheckBox {spacing:9px;padding:4px;}
+            QListWidget {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:6px;}
+            QListWidget::item {padding:5px;}
+            QListWidget::item:selected {background:#1f6f43;color:white;}
+            QPushButton {background:#223a33;color:white;border:1px solid #4ade80;
+                         border-radius:5px;padding:8px;}
+            QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}
+        """)
+        layout = QVBoxLayout(self)
+        warning = QLabel(
+            "Рабочий компьютер принадлежит работодателю. Этот мастер ничего не "
+            "удаляет, не сбрасывает Windows, не очищает журналы и не меняет "
+            "корпоративные настройки. Отмечай пункты только после личной проверки."
+        )
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        header = QLabel("Чек-лист перед передачей")
+        header.setStyleSheet("font-size:14px;font-weight:600;color:#4ade80;")
+        layout.addWidget(header)
+        self.checks = {}
+        for label in HANDOVER_ITEMS:
+            box = QCheckBox(label)
+            box.setToolTip("Этот пункт отмечается вручную; Николас не выполняет очистку автоматически.")
+            self.checks[label] = box
+            layout.addWidget(box)
+        layout.addWidget(QLabel("Места для ручной проверки"))
+        self.folders = QListWidget()
+        self.folders.setMaximumHeight(130)
+        home = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+        locations = (("Рабочий стол", home / "Desktop"),
+                     ("Документы", home / "Documents"),
+                     ("Загрузки", home / "Downloads"),
+                     ("Изображения", home / "Pictures"),
+                     ("Данные Николаса", DATA_DIR))
+        for label, path in locations:
+            item = QListWidgetItem(f"{label} — {path}")
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            self.folders.addItem(item)
+        self.folders.setCurrentRow(0)
+        layout.addWidget(self.folders)
+        locations_row = QHBoxLayout()
+        browse = QPushButton("Открыть папку")
+        browse.clicked.connect(self.open_folder)
+        locations_row.addWidget(browse)
+        accounts = QPushButton("Личные аккаунты Windows")
+        accounts.clicked.connect(self.open_accounts)
+        locations_row.addWidget(accounts)
+        layout.addLayout(locations_row)
+        self.link_status = QLabel()
+        self.link_status.setWordWrap(True)
+        layout.addWidget(self.link_status)
+        self.disconnect = QPushButton("Отключить NPCore на этом компьютере")
+        self.disconnect.clicked.connect(self.disconnect_npcore)
+        layout.addWidget(self.disconnect)
+        notice = QLabel(
+            "Для полного сброса Windows, удаления профиля или переустановки ОС "
+            "передай компьютер уполномоченному ИТ-специалисту."
+        )
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        bottom = QHBoxLayout()
+        copy = QPushButton("Скопировать чек-лист")
+        copy.clicked.connect(self.copy_checklist)
+        bottom.addWidget(copy)
+        bottom.addStretch(1)
+        close = QPushButton("Закрыть")
+        close.clicked.connect(self.close)
+        bottom.addWidget(close)
+        layout.addLayout(bottom)
+        self.refresh_status()
+
+    def refresh_status(self):
+        connected = self.app.rem.connected
+        self.link_status.setText("NPCore: " + ("подключён" if connected else "локально отключён"))
+        self.disconnect.setEnabled(connected)
+
+    def open_folder(self):
+        item = self.folders.currentItem()
+        if item is None:
+            return
+        folder = Path(item.data(Qt.ItemDataRole.UserRole))
+        if not folder.is_dir():
+            QMessageBox.information(self, "Подготовка ПК к сдаче",
+                                    "Папка не найдена: " + str(folder))
+            return
+        try:
+            if not IS_WIN:
+                raise OSError("Открытие папок поддерживается только в Windows")
+            os.startfile(str(folder))
+        except OSError as exc:
+            QMessageBox.warning(self, "Подготовка ПК к сдаче",
+                                "Не удалось открыть папку: " + str(exc))
+
+    def open_accounts(self):
+        try:
+            if not IS_WIN:
+                raise OSError("Этот раздел доступен только в Windows")
+            os.startfile("ms-settings:emailandaccounts")
+        except OSError as exc:
+            QMessageBox.warning(self, "Подготовка ПК к сдаче",
+                                "Не удалось открыть настройки: " + str(exc))
+
+    def disconnect_npcore(self):
+        if not self.app.rem.connected:
+            self.refresh_status()
+            return
+        answer = QMessageBox.question(
+            self, "Отключить NPCore",
+            "Отключить личный NPCore от этого ПК?\n\n"
+            "Локальная привязка будет удалена. Отзыв токена на сервере "
+            "потребует доступного соединения; записи и задачи на сервере сохранятся.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.app.rem.disconnect()
+        self.refresh_status()
+        QMessageBox.information(
+            self, "NPCore", "Локальная привязка удалена. Проверь отзыв доступа "
+            "к устройству в NPCore, особенно если интернета сейчас нет.")
+
+    def copy_checklist(self):
+        result = handover_report(
+            {label: cb.isChecked() for label, cb in self.checks.items()},
+            connected=self.app.rem.connected)
+        QGuiApplication.clipboard().setText(result)
+        QMessageBox.information(self, "Подготовка ПК к сдаче",
+                                "Чек-лист скопирован в буфер обмена.")
+
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -9476,6 +9638,7 @@ class NicholasApp(QObject):
         self.weather = WeatherLink(self)
         self._npcore_chat: NPCoreChatDialog | None = None
         self._npcore_tasks: NPCoreTasksDialog | None = None
+        self._handover_dialog: WorkstationHandoverDialog | None = None
         self.companion = NPCoreCompanion(self)
         self.wake = NicholasWakeListener(self)
         self.wake.detected.connect(self._on_wake_detected)
@@ -9845,6 +10008,8 @@ class NicholasApp(QObject):
         a.setChecked(bool(st.get("lc_hints", True)))
         a.toggled.connect(lambda v: self._set("lc_hints", v))
         lcm.addAction("Открыть LaptopCare", lambda: self.lc.open_tab(""))
+        settings.addSeparator()
+        settings.addAction("Подготовка ПК к сдаче", self.open_workstation_handover)
         a = settings.addAction("Прятаться в полноэкранных приложениях")
         a.setCheckable(True)
         a.setChecked(bool(st["hide_fullscreen"]))
@@ -10167,6 +10332,14 @@ class NicholasApp(QObject):
         self._npcore_chat.show()
         self._npcore_chat.raise_()
         self._npcore_chat.activateWindow()
+
+    def open_workstation_handover(self) -> None:
+        if self._handover_dialog is None:
+            self._handover_dialog = WorkstationHandoverDialog(self)
+        self._handover_dialog.refresh_status()
+        self._handover_dialog.show()
+        self._handover_dialog.raise_()
+        self._handover_dialog.activateWindow()
 
     def open_npcore_tasks(self) -> None:
         if self._npcore_tasks is None:
