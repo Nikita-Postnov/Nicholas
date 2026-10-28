@@ -9447,11 +9447,41 @@ class NicholasApp(QObject):
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.pet.call_here()
 
+    @staticmethod
+    def _fit_menu_widths(root: QMenu) -> None:
+        """Ширина каждого бокового меню учитывает длинные подписи и индикаторы Qt."""
+        from math import ceil
+
+        screen = QGuiApplication.screenAt(cursor_pos()) or QGuiApplication.primaryScreen()
+        available = screen.availableGeometry().width() if screen is not None else 1366
+        maximum = max(180, available - 24)
+
+        def fit(menu: QMenu) -> None:
+            metrics = QFontMetricsF(menu.font())
+            minimum = 0
+            for action in menu.actions():
+                child = action.menu()
+                if child is not None:
+                    fit(child)
+                if action.isSeparator():
+                    continue
+                label, _, shortcut = action.text().replace("&", "").partition("\t")
+                text_width = metrics.horizontalAdvance(label)
+                if shortcut:
+                    text_width += metrics.horizontalAdvance(shortcut) + 26
+                #НП: Учитываем поля QSS, галочку слева и стрелку вложенного меню.
+                needed = ceil(text_width + 96 + (16 if child is not None else 0))
+                minimum = max(minimum, needed)
+            menu.setMinimumWidth(min(maximum, minimum))
+
+        fit(root)
+
     def build_menu(self, m: QMenu | None = None) -> QMenu:
         pet, st = self.pet, self.state
         if m is None:
             m = QMenu()
         m.clear()
+        m.setMinimumWidth(0)
         m.setStyleSheet("""
             QMenu { background: #10161d; color: #e6edf3; border: 1px solid #30363d; padding: 4px; }
             QMenu::item { padding: 5px 22px 5px 22px; border-radius: 4px; }
@@ -9588,7 +9618,7 @@ class NicholasApp(QObject):
         inertia.setCheckable(True)
         inertia.setChecked(bool(st.get("inertia", True)))
         inertia.toggled.connect(lambda v: self._set("inertia", v))
-        ent = behavior.addMenu("Появление при запуске")
+        ent = settings.addMenu("Появление при запуске")
         g4 = QActionGroup(ent)
         for key, name in (("walk", "Выходит из-за правого края"), ("umbrella", "Спускается на зонтике")):
             a = ent.addAction(name)
@@ -9674,6 +9704,7 @@ class NicholasApp(QObject):
         update_action.setEnabled(not self._github_update_busy)
         m.addSeparator()
         m.addAction("Выход", self.quit_animated)
+        self._fit_menu_widths(m)
         return m
 
     def update_from_github(self) -> None:
