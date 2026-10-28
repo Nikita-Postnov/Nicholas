@@ -11149,10 +11149,10 @@ class NicholasApp(QObject):
             russian_information(None, "Голосовые фразы", "Сохранённых фраз пока нет.")
             return
         ordered = sorted(aliases)
-        options = "\\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
+        options = "\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
                              for i, name in enumerate(ordered, 1))
         selected, ok = russian_text_input(None, "Удаление голосовой фразы",
-            "Введи номер фразы для удаления:\\n" + options)
+            "Введи номер фразы для удаления:\n" + options)
         if not ok or not selected.strip().isdigit():
             return
         index = int(selected.strip()) - 1
