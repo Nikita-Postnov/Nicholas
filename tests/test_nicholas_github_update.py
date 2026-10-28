@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -27,7 +28,7 @@ MODULE = compile(ast.Module(body=NODES, type_ignores=[]), "<nicholas-update>", "
 ns = {
     "shutil": shutil, "subprocess": subprocess, "os": os, "Path": Path, "IS_WIN": False,
     "CREATE_NO_WINDOW": 0x08000000, "base64": base64, "hashlib": hashlib,
-    "json": json, "NICHOLAS_GITHUB_API": "repos/Nikita-Postnov/Nicholas/contents/Nicholas.py?ref=main",
+    "json": json,
 }
 exec(MODULE, ns)
 
@@ -43,6 +44,7 @@ class NicholasUpdaterTests(unittest.TestCase):
         menu = next(node for node in app.body if isinstance(node, ast.FunctionDef) and node.name == "build_menu")
         method_names = {node.name for node in app.body if isinstance(node, ast.FunctionDef)}
         self.assertIn("Обновить с GitHub", ast.unparse(menu))
+        self.assertNotIn("gh auth", ast.unparse(menu))
         for method in ("update_from_github", "_github_update_worker", "_github_update_finished"):
             self.assertIn(method, method_names)
 
@@ -53,24 +55,28 @@ class NicholasUpdaterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "не похож"):
             ns["validate_nicholas_source"](b"print(123)\n" * 16000)
 
-    def test_download_requires_valid_github_blob_checksum(self):
+    def test_download_uses_npcore_pairing_without_github_cli(self):
         blob = example_source()
         sha = hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\0" + blob).hexdigest()
-        data = {"encoding": "base64", "content": base64.b64encode(blob).decode(), "sha": sha}
-        mocked = SimpleNamespace(returncode=0, stdout=json.dumps(data).encode(), stderr=b"")
-        with patch.object(shutil, "which", return_value="/usr/bin/gh"), patch.object(subprocess, "run", return_value=mocked) as run:
-            self.assertEqual(ns["fetch_nicholas_github_source"](), blob)
-            self.assertEqual(run.call_args.args[0][0:3], ["/usr/bin/gh", "api", "-X"])
+        data = {"ok": True, "encoding": "base64",
+                "content": base64.b64encode(blob).decode(), "sha": sha}
+        ns["load_link"] = lambda: ("https://example.org", "paired-token")
+        ns["http_json"] = lambda method, url, token="", timeout=0: (
+            data if (method, url, token) == (
+                "GET", "https://example.org/api/desk/nicholas/update", "paired-token"
+            ) else None
+        )
+        ns["urllib"] = __import__("urllib")
+        self.assertEqual(ns["fetch_nicholas_github_source"](), blob)
         data["sha"] = "bad"
-        mocked.stdout = json.dumps(data).encode()
-        with patch.object(shutil, "which", return_value="/usr/bin/gh"), patch.object(subprocess, "run", return_value=mocked):
-            with self.assertRaisesRegex(RuntimeError, "контрольная сумма"):
-                ns["fetch_nicholas_github_source"]()
+        with self.assertRaisesRegex(RuntimeError, "некорректный"):
+            ns["fetch_nicholas_github_source"]()
 
-    def test_download_reports_missing_github_cli(self):
-        with patch.object(shutil, "which", return_value=None):
-            with self.assertRaisesRegex(RuntimeError, "GitHub CLI"):
-                ns["fetch_nicholas_github_source"]()
+    def test_download_requires_npcore_pairing(self):
+        ns["load_link"] = lambda: None
+        ns["urllib"] = __import__("urllib")
+        with self.assertRaisesRegex(RuntimeError, "Подключи Николаса"):
+            ns["fetch_nicholas_github_source"]()
 
     def test_stage_is_atomic_and_does_not_replace_original(self):
         with tempfile.TemporaryDirectory() as temp:
