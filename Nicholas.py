@@ -3044,7 +3044,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
-    "weather_last": None, "hotkey": True, "capture_queue": [],
+    "weather_last": None, "hotkey": True, "wake_by_name": True, "capture_queue": [],
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
@@ -8259,6 +8259,211 @@ def _nicholas_record_microphone(stop: threading.Event) -> bytes:
         kernel.CloseHandle(event)
 
 
+
+#НП: Локальный детектор имени; запись передаётся NPCore только после распознавания «Николас».
+NICHOLAS_VOICE_DIR = SCRIPT_PATH.parent / "NicholasVoice"
+NICHOLAS_VOSK_MODEL = "vosk-model-small-ru-0.22"
+NICHOLAS_VOSK_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+
+
+def contains_nicholas_wake(phrase: str) -> bool:
+    return bool(isinstance(phrase, str) and
+                re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е")))
+
+
+def remaining_nicholas_command(phrase: str) -> str:
+    if not isinstance(phrase, str):
+        return ""
+    match = re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е"))
+    return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
+
+
+def wake_assets_present() -> bool:
+    root = NICHOLAS_VOICE_DIR
+    return ((root / "vendor" / "vosk" / "__init__.py").is_file()
+            and (root / NICHOLAS_VOSK_MODEL / "am" / "final.mdl").is_file())
+
+
+def install_nicholas_wake_assets() -> None:
+    """Отдельный локальный набор Vosk рядом с Nicholas.py, без прав администратора."""
+    import tempfile
+    import zipfile
+
+    if not IS_WIN:
+        raise RuntimeError("Локальная установка Vosk поддерживается в Windows")
+    if wake_assets_present():
+        return
+    root = NICHOLAS_VOICE_DIR
+    if root.exists():
+        raise RuntimeError("Папка NicholasVoice уже существует, но неполная. Сохрани её копию и удали вручную.")
+    stage = Path(tempfile.mkdtemp(prefix=".NicholasVoice-", dir=str(SCRIPT_PATH.parent)))
+    try:
+        vendor = stage / "vendor"
+        vendor.mkdir(parents=True)
+        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                   "--no-input", "--target", str(vendor), "vosk==0.3.45"]
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=240,
+                              creationflags=CREATE_NO_WINDOW)
+        if done.returncode or not (vendor / "vosk" / "__init__.py").is_file():
+            raise RuntimeError("Не удалось установить локальный Vosk. Проверь pip в Runtime: "
+                               + done.stdout.decode("utf-8", "replace")[-500:])
+        archive = stage / "model.zip"
+        import urllib.request as _ur
+        req = _ur.Request(NICHOLAS_VOSK_URL, headers={"User-Agent": "Nicholas-Voice/1.0"})
+        total = 0
+        with _ur.urlopen(req, timeout=35) as response, archive.open("wb") as output:
+            while True:
+                part = response.read(1024 * 1024)
+                if not part:
+                    break
+                total += len(part)
+                if total > 100 * 1024 * 1024:
+                    raise ValueError("Модель распознавания превышает допустимый размер")
+                output.write(part)
+        with zipfile.ZipFile(archive) as package:
+            files = package.infolist()
+            if not files or sum(it.file_size for it in files) > 350 * 1024 * 1024:
+                raise ValueError("Некорректный архив модели")
+            prefix = NICHOLAS_VOSK_MODEL + "/"
+            for item in files:
+                entry = item.filename
+                if (not entry.startswith(prefix) or ".." in Path(entry).parts or
+                        entry.startswith("/") or (item.external_attr >> 16) & 0o170000 == 0o120000):
+                    raise ValueError("Небезопасный архив модели")
+            package.extractall(stage)
+        archive.unlink(missing_ok=True)
+        if not (stage / NICHOLAS_VOSK_MODEL / "am" / "final.mdl").is_file():
+            raise ValueError("В архиве отсутствуют файлы модели")
+        os.replace(stage, root)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+class NicholasWakeListener(QObject):
+    #НП: Qt-сигналы передают результат из отдельного потока только в основной GUI.
+    detected = Signal(object, str)
+    notice = Signal(str)
+    installed = Signal(str)
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.status = "Не запущено"
+        self.worker = None
+        self.stop_event = threading.Event()
+        self.paused = False
+        self.failed = False
+        self.installing = False
+        self.installed.connect(self._installed)
+
+    def set_status(self, status: str):
+        self.status = status
+
+    def stop(self):
+        self.stop_event.set()
+
+    def pause(self):
+        self.paused = True
+        self.stop()
+
+    def resume(self):
+        self.paused = False
+        QTimer.singleShot(900, self.refresh)
+
+    def refresh(self):
+        if (self.app._quitting or self.paused or
+                not self.app.state.get("wake_by_name", True) or not self.app.rem.connected or
+                (self.app._npcore_chat is not None and self.app._npcore_chat.isVisible())):
+            self.stop()
+            if not self.app.state.get("wake_by_name", True):
+                self.set_status("Выключено")
+            elif not self.app.rem.connected:
+                self.set_status("Ожидает подключения NPCore")
+            return
+        if self.failed or self.installing:
+            return
+        if not wake_assets_present():
+            self.set_status("Нужна локальная модель")
+            return
+        if self.worker is not None and self.worker.is_alive():
+            return
+        self.stop_event = threading.Event()
+        stop = self.stop_event
+        self.worker = threading.Thread(target=self._listen, args=(stop,),
+                                       name="nicholas-wake-listener", daemon=True)
+        self.set_status("🎙 Слушаю «Николас» локально")
+        self.worker.start()
+
+    def _listen(self, stop):
+        try:
+            vendor = str(NICHOLAS_VOICE_DIR / "vendor")
+            if vendor not in sys.path:
+                sys.path.insert(0, vendor)
+            from vosk import KaldiRecognizer, Model, SetLogLevel
+            import io
+            import wave
+            SetLogLevel(-1)
+            model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
+            while not stop.is_set():
+                wav = _nicholas_record_microphone(stop)
+                if stop.is_set():
+                    break
+                if not wav:
+                    continue
+                with wave.open(io.BytesIO(wav), "rb") as source:
+                    rate = source.getframerate()
+                    if source.getnchannels() != 1 or source.getsampwidth() != 2:
+                        continue
+                    recognizer = KaldiRecognizer(model, rate)
+                    while not stop.is_set():
+                        pcm = source.readframes(4000)
+                        if not pcm:
+                            break
+                        recognizer.AcceptWaveform(pcm)
+                    if stop.is_set():
+                        break
+                    result = json.loads(recognizer.FinalResult())
+                phrase = str(result.get("text") or "").strip()
+                if contains_nicholas_wake(phrase):
+                    stop.set()
+                    self.detected.emit(wav, phrase)
+                    break
+        except Exception as exc:
+            if not stop.is_set():
+                self.notice.emit("Ошибка голосовой активации: " + str(exc)[:160])
+
+    def start_install(self):
+        if self.installing:
+            return
+        self.pause()
+        self.installing = True
+        self.set_status("Устанавливаю локальную модель…")
+
+        def job():
+            try:
+                install_nicholas_wake_assets()
+                self.installed.emit("")
+            except Exception as exc:
+                self.installed.emit(str(exc))
+        threading.Thread(target=job, daemon=True, name="nicholas-wake-install").start()
+
+    def _installed(self, error):
+        self.installing = False
+        if error:
+            self.failed = True
+            self.set_status("Ошибка установки модели")
+            QMessageBox.warning(None, "Николас · активация по имени", error)
+        else:
+            self.failed = False
+            self.set_status("Модель установлена")
+            self.resume()
+            QMessageBox.information(None, "Николас · активация по имени",
+                                    "Локальное распознавание готово. Можно сказать «Николас, ...».")
+
+
+
 class NicholasMicrophone(QObject):
     finished = Signal(int, object, object)
 
@@ -8460,6 +8665,7 @@ class NPCoreChatDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.app.wake.pause()
         self._voice_auto = True
         QTimer.singleShot(180, self._start_voice)
 
@@ -8467,12 +8673,14 @@ class NPCoreChatDialog(QDialog):
         self._voice_auto = False
         self.microphone.stop(cancel=True)
         self._voice_running = False
+        self.app.wake.resume()
         super().hideEvent(event)
 
     def closeEvent(self, event):
         self._voice_auto = False
         self.microphone.stop(cancel=True)
         self._voice_running = False
+        self.app.wake.resume()
         super().closeEvent(event)
 
     def toggle_voice(self):
@@ -9083,6 +9291,14 @@ class NicholasApp(QObject):
         self._npcore_chat: NPCoreChatDialog | None = None
         self._npcore_tasks: NPCoreTasksDialog | None = None
         self.companion = NPCoreCompanion(self)
+        self.wake = NicholasWakeListener(self)
+        self.wake.detected.connect(self._on_wake_detected)
+        self.wake.notice.connect(self._on_wake_error)
+        self._wake_timer = QTimer(self)
+        self._wake_timer.timeout.connect(self.wake.refresh)
+        self._wake_timer.start(10000)
+        QTimer.singleShot(3000, self.wake.refresh)
+        QTimer.singleShot(8000, self._prompt_wake_setup)
         self._capture: QuickCaptureDialog | None = None
         self._old_until = 0.0                      # до какого момента не повторять запись на старый сервер
         self.hotkey = GlobalHotkey(self, self.open_capture) if self.state.get("hotkey", True) else None
@@ -9102,6 +9318,69 @@ class NicholasApp(QObject):
         if not self.state["hidden"]:
             self.pet.show()
             self.pet._keep_on_top()
+
+    def _prompt_wake_setup(self):
+        if (not IS_WIN or not self.state.get("wake_by_name", True)
+                or wake_assets_present() or self.state.get("wake_setup_prompted", False)):
+            return
+        self.state["wake_setup_prompted"] = True
+        save_state(self.state)
+        answer = QMessageBox.question(
+            None, "Николас · активация по имени",
+            "Активация по имени включена по умолчанию.\n\n"
+            "Для локального распознавания русского слова «Николас» потребуется "
+            "один раз загрузить модель (~45 МБ) и библиотеку Vosk. "
+            "Звук до обращения по имени не отправляется в NPCore.\n\n"
+            "Установить сейчас? Позже можно сделать это в меню «Настройки Николаса → Поведение».",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.wake.start_install()
+
+    def _toggle_wake(self, enabled: bool):
+        self.state["wake_by_name"] = bool(enabled)
+        save_state(self.state)
+        if enabled:
+            self.wake.failed = False
+            self.wake.resume()
+        else:
+            self.wake.pause()
+            self.wake.set_status("Выключено")
+
+    def _install_wake(self):
+        if self.wake.installing:
+            return
+        if wake_assets_present():
+            QMessageBox.information(None, "Николас", "Локальная модель Vosk уже установлена.")
+            self.wake.failed = False
+            self.wake.resume()
+            return
+        answer = QMessageBox.question(None, "Николас · голос",
+            "Установить локальную русскую модель (~45 МБ) и Vosk без прав администратора? "
+            "Распознавание до обращения по имени работает на этом компьютере.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.wake.start_install()
+
+    def _on_wake_error(self, message):
+        self.wake.failed = True
+        self.wake.set_status(message)
+        log.warning("wake listener: %s", message)
+
+    def _on_wake_detected(self, wav, phrase):
+        if self._quitting or not self.state.get("wake_by_name", True):
+            return
+        self.wake.pause()
+        command = remaining_nicholas_command(phrase)
+        self.open_npcore_chat()
+        if not command or not self.rem.connected:
+            return
+        dlg = self._npcore_chat
+        dlg._voice_request = True
+        dlg.status.setText("🎙 Услышал «Николас». Обрабатываю команду…")
+        self.companion.voice(wav)
 
     def _tray_tip(self) -> None:
         if self.tray:
@@ -9255,6 +9534,14 @@ class NicholasApp(QObject):
         night.setChecked(bool(st.get("night_mode", True)))
         night.toggled.connect(lambda v: self._set("night_mode", v))
         behavior = settings.addMenu("Поведение")
+        wake_action = behavior.addAction("🎙 Активация по имени «Николас»")
+        wake_action.setCheckable(True)
+        wake_action.setChecked(bool(st.get("wake_by_name", True)))
+        wake_action.toggled.connect(self._toggle_wake)
+        wake_status = behavior.addAction("Статус: " + self.wake.status)
+        wake_status.setEnabled(False)
+        setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
+        setup_wake.setEnabled(not self.wake.installing)
         social = behavior.addAction("Игра с курсором")
         social.setCheckable(True)
         social.setChecked(bool(st.get("social_gestures", True)))
@@ -9730,6 +10017,7 @@ class NicholasApp(QObject):
         if self._quitting:
             return
         self._quitting = True
+        self.wake.pause()
         if self.hotkey is not None:
             self.hotkey.close()
         self.calm.stop(fade=False)
