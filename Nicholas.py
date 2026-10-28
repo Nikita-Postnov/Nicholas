@@ -8457,7 +8457,7 @@ def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
         if not isinstance(entry, dict):
             continue
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?")
-        if word != "николас":
+        if word not in ("николас", "никола", "николай"):
             continue
         timestamp = entry.get("end")
         if isinstance(timestamp, (int, float)) and math.isfinite(timestamp) and timestamp >= 0:
@@ -8689,6 +8689,14 @@ class NicholasWakeListener(QObject):
                     segments.append(str(final.get("text") or ""))
                     words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
+                if not contains_nicholas_wake(phrase):
+                    #НП: Только безопасная известная команда допускает близкое звучание имени.
+                    alias = re.match(r"^\\s*(?:эй[ ,!:.—-]+)?(никола|николай)[ ,!:.—-]+(.+)$",
+                                     phrase.casefold().replace("ё", "е"))
+                    if alias:
+                        action = parse_windows_pc_command(alias.group(2).strip())
+                        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
+                            phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
                 heard_name = contains_nicholas_wake(phrase)
                 self.observed.emit(heard_name)
                 if heard_name:
