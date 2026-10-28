@@ -41,7 +41,7 @@ class WakeRecoveryTests(unittest.TestCase):
     def test_voice_audio_requires_wake_timestamp_and_excludes_pre_wake_frames(self):
         trim = isolated_function("trim_nicholas_wake_audio", {"math": math})
         rate = 16000
-        sample = b"\\x01\\x00" * rate + b"\\x02\\x00" * rate
+        sample = b"\x01\x00" * rate + b"\x02\x00" * rate
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as output:
             output.setnchannels(1)
@@ -53,7 +53,7 @@ class WakeRecoveryTests(unittest.TestCase):
         self.assertEqual(trim(original, [{"word": "николас"}]), b"")
         clipped = trim(original, [{"word": "николас", "end": 1.0}])
         with wave.open(io.BytesIO(clipped), "rb") as audio:
-            self.assertEqual(audio.readframes(audio.getnframes()), b"\\x02\\x00" * rate)
+            self.assertEqual(audio.readframes(audio.getnframes()), b"\x02\x00" * rate)
 
 
 if __name__ == "__main__":
