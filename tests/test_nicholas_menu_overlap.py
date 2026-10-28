@@ -49,10 +49,13 @@ class FakeMetrics:
 
 class FakeScreen:
     def __init__(self, width):
-        self.width = width
+        self._width = width
 
     def availableGeometry(self):
         return self
+
+    def width(self):
+        return self._width
 
 
 class FakeApplication:
