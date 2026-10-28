@@ -11143,6 +11143,31 @@ class NicholasApp(QObject):
         aliases[name] = actions[index]
         self._set("voice_aliases", aliases)
 
+    def _remove_voice_alias(self):
+        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
+        if not aliases:
+            russian_information(None, "Голосовые фразы", "Сохранённых фраз пока нет.")
+            return
+        ordered = sorted(aliases)
+        options = "\\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
+                             for i, name in enumerate(ordered, 1))
+        selected, ok = russian_text_input(None, "Удаление голосовой фразы",
+            "Введи номер фразы для удаления:\\n" + options)
+        if not ok or not selected.strip().isdigit():
+            return
+        index = int(selected.strip()) - 1
+        if not 0 <= index < len(ordered):
+            russian_warning(None, "Голосовые фразы", "Неизвестный номер фразы.")
+            return
+        phrase = ordered[index]
+        answer = russian_question(None, "Удаление голосовой фразы",
+            f"Удалить фразу «{phrase}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            aliases.pop(phrase)
+            self._set("voice_aliases", aliases)
+
     def _clear_voice_aliases(self):
         if not normalize_voice_aliases(self.state.get("voice_aliases", {})):
             return
@@ -11425,6 +11450,7 @@ class NicholasApp(QObject):
             option.triggered.connect(lambda checked=False, value=level: self._set("mic_sensitivity", value))
             sensitivity_group.addAction(option)
         behavior.addAction("Добавить свою голосовую фразу…", self._add_voice_alias)
+        behavior.addAction("Удалить голосовую фразу…", self._remove_voice_alias)
         behavior.addAction("Очистить свои голосовые фразы…", self._clear_voice_aliases)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
