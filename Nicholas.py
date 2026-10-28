@@ -8713,8 +8713,8 @@ class NicholasWakeListener(QObject):
                 self.observed.emit(heard_name)
                 if heard_name or followup:
                     if followup:
-                        from voice_session import VoiceSession
-                        if VoiceSession.is_exit_phrase(phrase):
+                        exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
+                        if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать"):
                             self.followup_deadline = 0.0
                             self.healthy.emit()
                             continue
