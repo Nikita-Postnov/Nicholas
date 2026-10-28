@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 import unittest
 
-SRC = Path(__file__).with_name('Nicholas.py').read_text(encoding='utf8')
+SRC = (Path(__file__).resolve().parents[1] / 'Nicholas.py').read_text(encoding='utf8')
 AST = ast.parse(SRC)
 ns={}
 exec(compile(ast.Module(body=[n for n in AST.body if isinstance(n,ast.FunctionDef) and n.name=='format_nicholas_chat'],type_ignores=[]),'<formatter>','exec'),ns)
