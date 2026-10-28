@@ -87,6 +87,25 @@ class PortableBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NicholasVoice"):
             portable.build(self.root, self.root / "Nicholas.py", self.base / "bundle.zip", preflight=False)
 
+    def test_zip_integrity_is_checked_after_writer_closes(self):
+        archive = self.base / "finished.zip"
+        original = zipfile.ZipFile.testzip
+        verified_modes = []
+
+        def checked(zip_file):
+            verified_modes.append(zip_file.mode)
+            self.assertEqual(zip_file.mode, "r", "ZIP integrity must be checked after write completes")
+            return original(zip_file)
+
+        with patch.object(zipfile.ZipFile, "testzip", checked):
+            portable.build(self.root, self.root / "Nicholas.py", archive, preflight=False)
+
+        self.assertEqual(verified_modes, ["r"])
+        with zipfile.ZipFile(archive, "r") as finished:
+            self.assertIsNone(finished.testzip())
+            self.assertEqual(finished.read("Nicholas_Portable/Nicholas.py"),
+                             (self.root / "Nicholas.py").read_bytes())
+
     def test_does_not_modify_source(self):
         original = (self.runtime / "apps.json").read_bytes()
         portable.build(self.root, self.root / "Nicholas.py", self.base / "bundle.zip", preflight=False)
