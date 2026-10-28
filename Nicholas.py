@@ -8202,7 +8202,7 @@ class NPCoreChatDialog(QDialog):
         self.status.setText("Экран очищен. Записи NPCore не затронуты.")
 
     def _append_plain(self, text):
-        self.transcript.append(html.escape(text).replace("\\n", "<br>"))
+        self.transcript.append(html.escape(text).replace("\n", "<br>"))
 
     def showEvent(self, event):
         super().showEvent(event)
