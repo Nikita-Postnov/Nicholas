@@ -9077,7 +9077,8 @@ WINDOWS_FOCUS_APPS = {
 def select_windows_target(candidates, action):
     """Выбор по имени настоящего процесса, не по недоверенному заголовку окна."""
     allowed = WINDOWS_FOCUS_APPS.get(action)
-    for hwnd, executable, title in candidates:
+    for candidate in candidates:
+        hwnd, executable, title = candidate[:3]
         if type(hwnd) is not int or hwnd <= 0 or not isinstance(title, str) or not title.strip():
             continue
         if allowed is None or (isinstance(executable, str) and executable.casefold() in allowed):
@@ -9134,7 +9135,7 @@ def available_windows_targets():
                 k.CloseHandle(process)
             if exe in ("explorer.exe", "applicationframehost.exe") and title.value in ("", "Program Manager"):
                 return True
-            candidates.append((int(hwnd), exe, title.value))
+            candidates.append((int(hwnd), exe, title.value, ntpath.normcase(path.value)))
         except (OSError, ValueError, AttributeError):
             pass
         return True
@@ -10487,6 +10488,37 @@ def allowed_program_for_phrase(text, entries):
     return None
 
 
+
+def allowed_program_focus_for_phrase(text, entries):
+    if not isinstance(text, str) or not 0 < len(text) <= 130:
+        return None
+    phrase = text.strip().casefold().replace("ё", "е")
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    match = re.fullmatch(r"(?:переключись на|перейди в|покажи)\s+(.+)", phrase)
+    if not match:
+        return None
+    for program in normalize_allowed_programs(entries):
+        if match.group(1).strip() == program["name"].casefold().replace("ё", "е"):
+            return program
+    return None
+
+
+def focus_allowed_program_window(program, candidates):
+    target = ntpath.normcase(program["path"])
+    for candidate in candidates:
+        if len(candidate) != 4:
+            continue
+        hwnd, executable, title, image_path = candidate
+        if (type(hwnd) is int and hwnd > 0 and isinstance(title, str) and title.strip()
+                and isinstance(image_path, str) and ntpath.normcase(image_path) == target
+                and ntpath.basename(image_path).casefold() == executable):
+            return hwnd
+    return None
+
+
 class NicholasAllowedProgramsDialog(QDialog):
     def __init__(self, app):
         super().__init__(None)
@@ -11528,7 +11560,12 @@ class NicholasApp(QObject):
         NicholasAllowedProgramsDialog(self).exec()
 
     def run_allowed_program_command(self, phrase: str, dialog) -> str | None:
-        program = allowed_program_for_phrase(phrase, self.state.get("allowed_programs", []))
+        entries = self.state.get("allowed_programs", [])
+        program = allowed_program_for_phrase(phrase, entries)
+        focus_only = False
+        if program is None:
+            program = allowed_program_focus_for_phrase(phrase, entries)
+            focus_only = program is not None
         if program is None:
             return None
         if getattr(dialog, "_voice_running", False):
@@ -11537,12 +11574,29 @@ class NicholasApp(QObject):
         path = Path(program["path"])
         label = program["name"]
         approved = russian_question(
-            dialog, "Запуск разрешённой программы",
-            f'Запустить «{label}»?\n\nФайл: {path}\n\n'
-            "Выполняется только выбранная программа без дополнительных аргументов.",
+            dialog, "Переключение окна" if focus_only else "Запуск разрешённой программы",
+            (f'Переключиться на окно «{label}»?\n\nФайл: {path}\n\n' if focus_only else
+             f'Запустить «{label}»?\n\nФайл: {path}\n\n')
+            + ("Новая копия программы не запускается." if focus_only else
+               "Выполняется только выбранная программа без дополнительных аргументов."),
         ) == QMessageBox.StandardButton.Yes
         if not approved:
-            message = "Запуск программы отменён."
+            message = "Переключение отменено." if focus_only else "Запуск программы отменён."
+        elif focus_only:
+            try:
+                if not IS_WIN:
+                    raise OSError("Доступно только в Windows")
+                hwnd = focus_allowed_program_window(program, available_windows_targets())
+                if hwnd is None:
+                    raise OSError("Открытое окно разрешённой программы не найдено")
+                user32 = ctypes.windll.user32
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 9)
+                if not user32.SetForegroundWindow(hwnd):
+                    raise OSError("Windows не разрешила переключение на окно")
+                message = f'Переключился на «{label}».'
+            except (OSError, RuntimeError) as exc:
+                message = "Не удалось переключить окно: " + str(exc)[:200]
         else:
             try:
                 if not IS_WIN or not path.is_file() or path.is_symlink():
