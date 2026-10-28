@@ -170,7 +170,7 @@ def make_portable_manifest(stage: Path) -> dict:
     """Manifest contains only deployable files and excludes all mutable user data."""
     files = []
     for path in sorted(stage.rglob("*")):
-        if not path.is_file() or path.name == MANIFEST_FILENAME:
+        if not path.is_file() or path.relative_to(stage).as_posix() == MANIFEST_FILENAME:
             continue
         relative = path.relative_to(stage).as_posix()
         if relative == "Data" or relative.startswith("Data/"):
