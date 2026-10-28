@@ -9650,7 +9650,7 @@ class WorkstationHandoverDialog(QDialog):
             return
         answer = QMessageBox.question(
             self, "Отключение голосовой активации",
-            "Отключить фоновое распознавание обращения «Николас» на этом ПК?\\n"
+            "Отключить фоновое распознавание обращения «Николас» на этом ПК?\n"
             "Модель останется на диске для ручной проверки перед сдачей.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
