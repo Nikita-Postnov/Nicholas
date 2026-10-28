@@ -10750,7 +10750,22 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
                 ntpath.basename(path).casefold() in dangerous):
             continue
         seen.add(folded)
-        result.append({"name": alias, "path": ntpath.normpath(path)})
+        program = {"name": alias, "path": ntpath.normpath(path)}
+        raw_aliases = item.get("aliases", [])
+        if isinstance(raw_aliases, list):
+            aliases = []
+            for raw in raw_aliases[:12]:
+                if not isinstance(raw, str):
+                    continue
+                value = " ".join(raw.casefold().replace("ё", "е").split())
+                if (3 <= len(value) <= 48 and re.fullmatch(r"[а-яa-z0-9 ]+", value)
+                        and value != folded and value not in aliases):
+                    aliases.append(value)
+                if len(aliases) >= 10:
+                    break
+            if aliases:
+                program["aliases"] = aliases
+        result.append(program)
     return result
 
 
@@ -10814,7 +10829,8 @@ def allowed_program_for_phrase(text, entries):
         return None
     target = match.group(1).strip()
     for program in normalize_allowed_programs(entries):
-        if (target == program["name"].casefold().replace("ё", "е") or any(
+        if (target == program["name"].casefold().replace("ё", "е") or
+                target in program.get("aliases", []) or any(
                 target in variants and program["name"].casefold().replace("ё", "е") in variants
                 for variants in (
                     ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
@@ -10883,6 +10899,9 @@ class NicholasAllowedProgramsDialog(QDialog):
         add = QPushButton("Добавить EXE…")
         add.clicked.connect(self.add_program)
         buttons.addWidget(add)
+        aliases_button = QPushButton("Синонимы названия…")
+        aliases_button.clicked.connect(self.edit_aliases)
+        buttons.addWidget(aliases_button)
         remove = QPushButton("Удалить из списка")
         remove.clicked.connect(self.remove_program)
         buttons.addWidget(remove)
@@ -10928,6 +10947,43 @@ class NicholasAllowedProgramsDialog(QDialog):
                             "Недопустимое или уже занятое имя, либо небезопасный путь.")
             return
         self.app._set("allowed_programs", entries + valid)
+        self.refresh_items()
+
+    def edit_aliases(self):
+        item = self.items.currentItem()
+        if item is None:
+            russian_information(self, "Синонимы программы", "Сначала выбери программу.")
+            return
+        selected = item.data(Qt.ItemDataRole.UserRole)
+        entries = normalize_allowed_programs(self.app.state.get("allowed_programs", []))
+        program = next((p for p in entries if p["name"] == selected), None)
+        if program is None:
+            return
+        value, ok = russian_text_input(
+            self, "Синонимы программы",
+            "Введи до 10 синонимов через запятую. Пустое поле удалит все синонимы:",
+            text=", ".join(program.get("aliases", [])))
+        if not ok:
+            return
+        raw = [v.strip() for v in value.split(",") if v.strip()]
+        normalized = [" ".join(v.casefold().replace("ё", "е").split()) for v in raw]
+        if len(raw) > 10 or len(set(normalized)) != len(normalized):
+            russian_warning(self, "Синонимы программы", "Не более 10 уникальных синонимов.")
+            return
+        changed = dict(program)
+        changed["aliases"] = raw
+        parsed = normalize_allowed_programs([changed])
+        if not parsed or parsed[0].get("aliases", []) != normalized:
+            russian_warning(self, "Синонимы программы", "Недопустимая фраза (3–48 букв, цифр или пробелов).")
+            return
+        others = [p for p in entries if p["name"] != selected]
+        for alias in normalized:
+            if (allowed_program_for_phrase("открой " + alias, others) is not None
+                    or parse_windows_pc_command("открой " + alias) is not None):
+                russian_warning(self, "Синонимы программы", "Фраза уже занята другим действием.")
+                return
+        entries = [parsed[0] if p["name"] == selected else p for p in entries]
+        self.app._set("allowed_programs", entries)
         self.refresh_items()
 
     def remove_program(self):
