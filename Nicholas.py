@@ -9101,6 +9101,7 @@ class NPCoreChatDialog(QDialog):
             self.microphone.stop(cancel=True)
             self._voice_running = False
         self._voice_action = True
+        completed = False
         try:
             question = WINDOWS_PC_CONFIRM.get(action)
             if question is not None:
@@ -9126,10 +9127,11 @@ class NPCoreChatDialog(QDialog):
                 + "\nНиколас: " + outcome)
             self.status.setText(outcome)
             self.edit.clear()
+            completed = True
             return True
         finally:
             self._voice_action = False
-            if action not in ("shutdown", "restart", "lock", "sleep"):
+            if not completed or action not in ("shutdown", "restart", "lock", "sleep"):
                 self._resume_voice()
 
     def submit(self):
