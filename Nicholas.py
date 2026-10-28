@@ -133,45 +133,38 @@ RUNTIME_DIR = ROOT / "Runtime"
 DATA_DIR = Path(os.environ.get("NICHOLAS_DATA") or ROOT / "Data" / APP_NAME)
 
 
-#НП: Обновления приватного Nicholas через GitHub CLI без хранения токенов в коде.
-NICHOLAS_GITHUB_API = "repos/Nikita-Postnov/Nicholas/contents/Nicholas.py?ref=main"
-
+#НП: Обновления приватного Nicholas через защищённое подключение NPCore.
 
 def fetch_nicholas_github_source() -> bytes:
-    gh = shutil.which("gh")
-    if not gh and IS_WIN:
-        for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
-            if root:
-                candidate = Path(root) / "GitHub CLI" / "gh.exe"
-                if candidate.is_file():
-                    gh = str(candidate)
-                    break
-    if not gh:
-        raise RuntimeError("Не найден GitHub CLI (gh). Установи его командой winget install --id GitHub.cli, затем выполни gh auth login.")
-    kw = {"creationflags": CREATE_NO_WINDOW} if IS_WIN else {}
+    #НП: На компьютере нужен только ключ привязки NPCore, без GitHub CLI и PAT.
+    link = load_link()
+    if not link:
+        raise RuntimeError("Подключи Николаса к NPCore через меню «Напоминания из бота».")
+    server, token = link
     try:
-        result = subprocess.run(
-            [gh, "api", "-X", "GET", NICHOLAS_GITHUB_API],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL, timeout=40, **kw,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("Не удалось обратиться к GitHub: " + str(exc)) from exc
-    if result.returncode:
-        detail = result.stderr.decode("utf-8", "replace").strip()[:400]
-        raise RuntimeError("GitHub недоступен. Проверь gh auth status или выполни gh auth login. " + detail)
+        data = http_json("GET", server + "/api/desk/nicholas/update", token=token, timeout=35)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise RuntimeError("Сервер NPCore ещё не поддерживает обновление Николаса.") from exc
+        if exc.code == 503:
+            raise RuntimeError("Источник обновлений Nicholas на сервере NPCore ещё не настроен.") from exc
+        if exc.code in (401, 403):
+            raise RuntimeError("Нет доступа к обновлению. Переподключи Николаса к NPCore.") from exc
+        raise RuntimeError(f"Сервер NPCore вернул HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise RuntimeError("Не удалось связаться с NPCore для обновления Николаса.") from exc
     try:
-        info = json.loads(result.stdout.decode("utf-8"))
-        if info.get("encoding") != "base64" or not isinstance(info.get("content"), str):
-            raise ValueError("GitHub вернул неподдерживаемый формат")
-        content = base64.b64decode(info["content"], validate=False)
+        if not isinstance(data, dict) or not data.get("ok") or data.get("encoding") != "base64":
+            raise ValueError("unexpected server response")
+        content = base64.b64decode(data["content"], validate=True)
         actual_sha = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
-        if actual_sha != info.get("sha"):
-            raise ValueError("контрольная сумма GitHub не совпадает")
+        if actual_sha != data.get("sha"):
+            raise ValueError("blob digest mismatch")
         validate_nicholas_source(content)
         return content
     except (ValueError, KeyError, UnicodeError, TypeError, SyntaxError) as exc:
-        raise RuntimeError("Получен некорректный файл Nicholas.py: " + str(exc)) from exc
+        raise RuntimeError("Сервер вернул некорректный Nicholas.py: " + str(exc)) from exc
+
 
 
 def validate_nicholas_source(content: bytes) -> None:
