@@ -9124,6 +9124,16 @@ CUSTOM_VOICE_ACTIONS = {
     "window_minimize": "Свернуть окно",
     "window_maximize": "Развернуть окно",
     "window_restore": "Восстановить окно",
+    "taskmgr": "Открыть диспетчер задач",
+    "settings": "Открыть параметры Windows",
+    "volume_up": "Увеличить громкость",
+    "volume_down": "Уменьшить громкость",
+    "volume_toggle": "Включить или выключить звук",
+    "focus_browser": "Переключиться на браузер",
+    "focus_code": "Переключиться на VS Code",
+    "media_play_pause": "Воспроизведение или пауза",
+    "media_next": "Следующий трек",
+    "media_previous": "Предыдущий трек",
 }
 
 
@@ -10740,7 +10750,22 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
                 ntpath.basename(path).casefold() in dangerous):
             continue
         seen.add(folded)
-        result.append({"name": alias, "path": ntpath.normpath(path)})
+        program = {"name": alias, "path": ntpath.normpath(path)}
+        raw_aliases = item.get("aliases", [])
+        if isinstance(raw_aliases, list):
+            aliases = []
+            for raw in raw_aliases[:12]:
+                if not isinstance(raw, str):
+                    continue
+                value = " ".join(raw.casefold().replace("ё", "е").split())
+                if (3 <= len(value) <= 48 and re.fullmatch(r"[а-яa-z0-9 ]+", value)
+                        and value != folded and value not in aliases):
+                    aliases.append(value)
+                if len(aliases) >= 10:
+                    break
+            if aliases:
+                program["aliases"] = aliases
+        result.append(program)
     return result
 
 
@@ -10804,7 +10829,8 @@ def allowed_program_for_phrase(text, entries):
         return None
     target = match.group(1).strip()
     for program in normalize_allowed_programs(entries):
-        if (target == program["name"].casefold().replace("ё", "е") or any(
+        if (target == program["name"].casefold().replace("ё", "е") or
+                target in program.get("aliases", []) or any(
                 target in variants and program["name"].casefold().replace("ё", "е") in variants
                 for variants in (
                     ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
@@ -10873,6 +10899,9 @@ class NicholasAllowedProgramsDialog(QDialog):
         add = QPushButton("Добавить EXE…")
         add.clicked.connect(self.add_program)
         buttons.addWidget(add)
+        aliases_button = QPushButton("Синонимы названия…")
+        aliases_button.clicked.connect(self.edit_aliases)
+        buttons.addWidget(aliases_button)
         remove = QPushButton("Удалить из списка")
         remove.clicked.connect(self.remove_program)
         buttons.addWidget(remove)
@@ -10918,6 +10947,43 @@ class NicholasAllowedProgramsDialog(QDialog):
                             "Недопустимое или уже занятое имя, либо небезопасный путь.")
             return
         self.app._set("allowed_programs", entries + valid)
+        self.refresh_items()
+
+    def edit_aliases(self):
+        item = self.items.currentItem()
+        if item is None:
+            russian_information(self, "Синонимы программы", "Сначала выбери программу.")
+            return
+        selected = item.data(Qt.ItemDataRole.UserRole)
+        entries = normalize_allowed_programs(self.app.state.get("allowed_programs", []))
+        program = next((p for p in entries if p["name"] == selected), None)
+        if program is None:
+            return
+        value, ok = russian_text_input(
+            self, "Синонимы программы",
+            "Введи до 10 синонимов через запятую. Пустое поле удалит все синонимы:",
+            text=", ".join(program.get("aliases", [])))
+        if not ok:
+            return
+        raw = [v.strip() for v in value.split(",") if v.strip()]
+        normalized = [" ".join(v.casefold().replace("ё", "е").split()) for v in raw]
+        if len(raw) > 10 or len(set(normalized)) != len(normalized):
+            russian_warning(self, "Синонимы программы", "Не более 10 уникальных синонимов.")
+            return
+        changed = dict(program)
+        changed["aliases"] = raw
+        parsed = normalize_allowed_programs([changed])
+        if not parsed or parsed[0].get("aliases", []) != normalized:
+            russian_warning(self, "Синонимы программы", "Недопустимая фраза (3–48 букв, цифр или пробелов).")
+            return
+        others = [p for p in entries if p["name"] != selected]
+        for alias in normalized:
+            if (allowed_program_for_phrase("открой " + alias, others) is not None
+                    or parse_windows_pc_command("открой " + alias) is not None):
+                russian_warning(self, "Синонимы программы", "Фраза уже занята другим действием.")
+                return
+        entries = [parsed[0] if p["name"] == selected else p for p in entries]
+        self.app._set("allowed_programs", entries)
         self.refresh_items()
 
     def remove_program(self):
@@ -11222,6 +11288,56 @@ class NicholasApp(QObject):
             russian_warning(None, "Голосовая фраза", "Можно сохранить не более 30 фраз.")
             return
         aliases[name] = actions[index]
+        self._set("voice_aliases", aliases)
+
+    def _edit_voice_alias(self):
+        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
+        if not aliases:
+            russian_information(None, "Синонимы команд", "Сохранённых синонимов пока нет.")
+            return
+        ordered = sorted(aliases)
+        options = "\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
+                            for i, name in enumerate(ordered, 1))
+        selected, ok = russian_text_input(None, "Изменить синоним команды",
+            "Введи номер синонима для редактирования:\n" + options)
+        if not ok or not selected.strip().isascii() or not selected.strip().isdecimal():
+            return
+        index = int(selected.strip()) - 1
+        if not 0 <= index < len(ordered):
+            russian_warning(None, "Синонимы команд", "Неизвестный номер.")
+            return
+        old_name = ordered[index]
+        proposed, ok = russian_text_input(None, "Изменить фразу",
+            "Новая фраза (оставь пустой для сохранения прежней):")
+        if not ok:
+            return
+        new_name = " ".join(proposed.casefold().replace("ё", "е").split()) or old_name
+        if (normalize_voice_aliases({new_name: "calculator"}).get(new_name) is None
+                or (new_name != old_name and
+                    (new_name in aliases or parse_windows_pc_command(new_name) is not None
+                     or new_name in normalize_voice_macros(self.state.get("voice_macros", {}))))):
+            russian_warning(None, "Синонимы команд", "Недопустимая или уже занятая фраза.")
+            return
+        actions = list(CUSTOM_VOICE_ACTIONS)
+        choices = "\n".join(f"{i}. {CUSTOM_VOICE_ACTIONS[action]}"
+                            for i, action in enumerate(actions, 1))
+        answer, ok = russian_text_input(None, "Изменить действие",
+            "Номер нового действия (оставь пустым для сохранения прежнего):\n" + choices)
+        if not ok:
+            return
+        if answer.strip():
+            if not answer.strip().isascii() or not answer.strip().isdecimal():
+                russian_warning(None, "Синонимы команд", "Введи номер действия.")
+                return
+            action_index = int(answer.strip()) - 1
+            if not 0 <= action_index < len(actions):
+                russian_warning(None, "Синонимы команд", "Неизвестный номер действия.")
+                return
+            action = actions[action_index]
+        else:
+            action = aliases[old_name]
+        aliases.pop(old_name)
+        aliases[new_name] = action
         self._set("voice_aliases", aliases)
 
     def _remove_voice_alias(self):
@@ -11536,9 +11652,10 @@ class NicholasApp(QObject):
             sensitivity_group.addAction(option)
         behavior.addAction("Добавить голосовой сценарий…", self._add_voice_macro)
         behavior.addAction("Удалить голосовой сценарий…", self._remove_voice_macro)
-        behavior.addAction("Добавить свою голосовую фразу…", self._add_voice_alias)
-        behavior.addAction("Удалить голосовую фразу…", self._remove_voice_alias)
-        behavior.addAction("Очистить свои голосовые фразы…", self._clear_voice_aliases)
+        behavior.addAction("Добавить синоним команды…", self._add_voice_alias)
+        behavior.addAction("Изменить синоним команды…", self._edit_voice_alias)
+        behavior.addAction("Удалить синоним команды…", self._remove_voice_alias)
+        behavior.addAction("Очистить синонимы команд…", self._clear_voice_aliases)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
         voice_menu = settings.addMenu("Голосовые ответы")
