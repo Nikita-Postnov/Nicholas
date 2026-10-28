@@ -87,6 +87,42 @@ class NicholasUpdaterTests(unittest.TestCase):
             self.assertEqual(pending.read_bytes(), b"updated")
 
     @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_helper_cleans_pending_when_sha_is_wrong(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("original", encoding="utf-8")
+            pending = Path(temp) / ".Nicholas-update-test.tmp"
+            pending.write_text("partial", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), "0" * 64, sys.executable, "0"],
+                timeout=12, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(pending.exists())
+            self.assertEqual(target.read_text(encoding="utf-8"), "original")
+            self.assertFalse(list(Path(temp).glob("Nicholas.py.backup-*")))
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
+    def test_helper_preserves_existing_backup_on_collision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Nicholas.py"
+            target.write_text("current-version", encoding="utf-8")
+            pending = Path(temp) / ".Nicholas-update-staged.tmp"
+            pending.write_text("new-version", encoding="utf-8")
+            backup = target.with_name(
+                target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
+            backup.write_text("stale-backup", encoding="utf-8")
+            digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+            result = subprocess.run(
+                [sys.executable, "-c", HELPER, "99999999", str(target),
+                 str(pending), digest, sys.executable, "0"],
+                timeout=12, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(pending.exists())
+            self.assertEqual(target.read_text(encoding="utf-8"), "current-version")
+            self.assertEqual(backup.read_text(encoding="utf-8"), "stale-backup")
+
+    @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
     def test_helper_creates_backup_and_restarts(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "Nicholas.py"
