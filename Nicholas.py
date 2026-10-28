@@ -9764,7 +9764,10 @@ class NPCoreChatDialog(QDialog):
             return True
         finally:
             self._voice_action = False
-            if not completed or action not in ("shutdown", "restart", "lock", "sleep"):
+            if completed and is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"):
+                #НП: После голосового запуска приложения возвращаем фоновое прослушивание имени.
+                QTimer.singleShot(0, self.hide)
+            elif not completed or action not in ("shutdown", "restart", "lock", "sleep"):
                 self._resume_voice()
 
     def submit(self):
