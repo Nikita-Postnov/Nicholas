@@ -30,7 +30,7 @@ class VoiceMacroTests(unittest.TestCase):
         app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
         handler = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "_on_wake_detected")
         code = ast.unparse(handler)
-        self.assertLess(code.index("self._run_voice_macro(command)"), code.index("parse_windows_pc_command(command"))
+        self.assertLess(code.index("macro_runner(command)"), code.index("parse_windows_pc_command(command"))
         runner = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "_run_voice_macro")
         self.assertIn("break", ast.unparse(runner))
 
