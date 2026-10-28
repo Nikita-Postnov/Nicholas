@@ -10697,7 +10697,15 @@ def allowed_program_for_phrase(text, entries):
         return None
     target = match.group(1).strip()
     for program in normalize_allowed_programs(entries):
-        if normalized_program_voice_name(target) == normalized_program_voice_name(program["name"]):
+        if (target == program["name"].casefold().replace("ё", "е") or any(
+                target in variants and program["name"].casefold().replace("ё", "е") in variants
+                for variants in (
+                    ("google chrome", "гугл хром", "хром", "chrome"),
+                    ("telegram", "телеграм"),
+                    ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
+                    ("mozilla firefox", "firefox", "фаерфокс"),
+                    ("visual studio code", "vs code", "вс код"),
+                ))):
             return program
     return None
 
