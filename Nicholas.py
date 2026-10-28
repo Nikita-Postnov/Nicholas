@@ -10650,7 +10650,7 @@ def requested_program_target(text: str) -> str | None:
 
 
 KNOWN_APP_NAMES = frozenset((
-    "google chrome", "гугл хром", "хром", "chrome", "firefox",
+    "google chrome", "гугл хром", "хром", "chrome", "google", "гугл", "firefox",
     "mozilla firefox", "edge", "microsoft edge", "telegram",
     "телеграм", "discord", "дискорд", "visual studio code",
     "vs code", "word", "excel", "paint", "spotify",
@@ -10668,7 +10668,7 @@ def program_phrase_needs_configuration(text: str, entries) -> bool:
 
 
 PROGRAM_VOICE_ALIASES = {
-    "google chrome": ("google chrome", "гугл хром", "хром", "chrome"),
+    "google chrome": ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
     "telegram": ("telegram", "телеграм"),
     "microsoft edge": ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
     "mozilla firefox": ("mozilla firefox", "firefox", "фаерфокс"),
@@ -10700,7 +10700,7 @@ def allowed_program_for_phrase(text, entries):
         if (target == program["name"].casefold().replace("ё", "е") or any(
                 target in variants and program["name"].casefold().replace("ё", "е") in variants
                 for variants in (
-                    ("google chrome", "гугл хром", "хром", "chrome"),
+                    ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
                     ("telegram", "телеграм"),
                     ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
                     ("mozilla firefox", "firefox", "фаерфокс"),
