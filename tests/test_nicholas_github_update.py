@@ -88,10 +88,11 @@ class FakeMessageBox:
 
 class NicholasUpdaterTests(unittest.TestCase):
     def test_update_confirmation_has_russian_buttons_and_safe_default(self):
-        method = next(n for n in TREE.body if isinstance(n, ast.FunctionDef)
-                      and n.name == "ask_russian_confirmation")
+        methods = [next(n for n in TREE.body if isinstance(n, ast.FunctionDef)
+                        and n.name == name)
+                   for name in ("russian_question", "ask_russian_confirmation")]
         namespace = {"QMessageBox": FakeMessageBox}
-        exec(compile(ast.Module(body=[method], type_ignores=[]),
+        exec(compile(ast.Module(body=methods, type_ignores=[]),
                      "<russian-confirmation>", "exec"), namespace)
         FakeMessageBox.instances.clear()
         FakeMessageBox.response = FakeMessageBox.StandardButton.No
