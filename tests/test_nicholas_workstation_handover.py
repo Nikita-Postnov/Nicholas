@@ -42,6 +42,7 @@ class WorkstationHandoverTests(unittest.TestCase):
                           "systemreset", "subprocess.run(", "subprocess.Popen("):
             self.assertNotIn(forbidden, code)
         self.assertIn("QCheckBox(label)", code)
+        self.assertIn("Отключить активацию по имени", code)
         self.assertNotIn("setChecked(True)", code)
         self.assertIn("ничего не удаляет", code)
         self.assertIn("ИТ-", code)
@@ -58,7 +59,7 @@ class WorkstationHandoverTests(unittest.TestCase):
 
     def test_only_user_folders_and_nicholas_data_are_listed(self):
         code = ast.unparse(method(WIZARD, "__init__"))
-        for name in ("Desktop", "Documents", "Downloads", "Pictures", "DATA_DIR"):
+        for name in ("Desktop", "Documents", "Downloads", "Pictures", "DATA_DIR", "NICHOLAS_VOICE_DIR"):
             self.assertIn(name, code)
         self.assertNotIn("os.walk(", code)
         self.assertNotIn("Path('C:/')", code)
