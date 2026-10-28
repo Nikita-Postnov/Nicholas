@@ -63,7 +63,7 @@ class WakeNameTests(unittest.TestCase):
         self.assertIn("from vosk import KaldiRecognizer, Model, SetLogLevel", source)
         self.assertIn("_nicholas_record_microphone(stop)", source)
         self.assertIn("contains_nicholas_wake(phrase)", source)
-        self.assertIn("self.detected.emit(wav, phrase)", source)
+        self.assertIn("self.detected.emit(command_audio, phrase)", source)
         self.assertNotIn("companion.voice", source)
         self.assertNotIn("http_json", source)
         wake = ast.unparse(app_method("_on_wake_detected"))
@@ -75,7 +75,7 @@ class WakeNameTests(unittest.TestCase):
         methods = {n.name: ast.unparse(n) for n in dialog.body if isinstance(n, ast.FunctionDef)}
         self.assertIn("self.app.wake.pause()", methods["showEvent"])
         self.assertIn("self.app.wake.resume()", methods["hideEvent"])
-        self.assertIn("self.app.wake.resume()", methods["closeEvent"])
+        self.assertNotIn("self.app.wake.resume()", methods["closeEvent"])
         self.assertIn("self.wake.pause()", ast.unparse(app_method("quit")))
 
     def test_installer_is_nonadmin_and_uses_official_model(self):
