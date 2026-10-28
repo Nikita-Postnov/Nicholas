@@ -3198,7 +3198,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
-    "weather_last": None, "hotkey": True, "wake_by_name": True, "capture_queue": [],
+    "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [],
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
@@ -8326,12 +8326,14 @@ def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float
     return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.7
 
 
-def nicholas_voice_threshold(noise_floor: float) -> float:
-    """Ограниченный порог речи, рассчитанный по оценке фонового шума."""
-    return max(350.0, min(1800.0, noise_floor * 3.0))
+def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") -> float:
+    """Ограниченный порог речи с выбранной пользователем чувствительностью."""
+    multipliers = {"high": 0.75, "normal": 1.0, "low": 1.3}
+    multiplier = multipliers.get(sensitivity, 1.0)
+    return max(300.0, min(2000.0, max(350.0, min(1800.0, noise_floor * 3.0)) * multiplier))
 
 
-def _nicholas_record_microphone(stop: threading.Event) -> bytes:
+def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "normal") -> bytes:
     """Windows WinMM capture. No QtMultimedia and no third-party audio packages."""
     if not IS_WIN:
         raise OSError("Запись микрофона доступна только в Windows")
@@ -8410,7 +8412,7 @@ def _nicholas_record_microphone(stop: threading.Event) -> bytes:
                     subsample = values[::16]
                     power = (sum(sample * sample for sample in subsample)
                              / max(1, len(subsample))) ** 0.5
-                    threshold = nicholas_voice_threshold(noise_floor)
+                    threshold = nicholas_voice_threshold(noise_floor, sensitivity)
                     if power > threshold:
                         last_speech = time.monotonic()
                     else:
@@ -8682,7 +8684,7 @@ class NicholasWakeListener(QObject):
             SetLogLevel(-1)
             model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
             while not stop.is_set():
-                wav = _nicholas_record_microphone(stop)
+                wav = _nicholas_record_microphone(stop, self.app.state.get("mic_sensitivity", "normal"))
                 if stop.is_set():
                     break
                 if not wav:
@@ -11347,6 +11349,14 @@ class NicholasApp(QObject):
         wake_action.toggled.connect(self._toggle_wake)
         wake_status = behavior.addAction("Статус: " + self.wake.status)
         wake_status.setEnabled(False)
+        sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
+        sensitivity_group = QActionGroup(sensitivity_menu)
+        for level, label in (("high", "Высокая"), ("normal", "Обычная"), ("low", "Низкая")):
+            option = sensitivity_menu.addAction(label)
+            option.setCheckable(True)
+            option.setChecked(st.get("mic_sensitivity", "normal") == level)
+            option.triggered.connect(lambda checked=False, value=level: self._set("mic_sensitivity", value))
+            sensitivity_group.addAction(option)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
         voice_menu = settings.addMenu("Голосовые ответы")
