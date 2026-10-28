@@ -135,7 +135,7 @@ DATA_DIR = Path(os.environ.get("NICHOLAS_DATA") or ROOT / "Data" / APP_NAME)
 
 #НП: Обновления приватного Nicholas через защищённое подключение NPCore.
 
-def fetch_nicholas_github_source() -> bytes:
+def fetch_nicholas_update_via_npcore() -> bytes:
     #НП: На компьютере нужен только ключ привязки NPCore, без GitHub CLI и PAT.
     link = load_link()
     if not link:
@@ -218,7 +218,9 @@ if sys.platform == "win32":
         result = kernel.WaitForSingleObject(handle, 30000)
         kernel.CloseHandle(handle)
         if result != 0:
-            sys.exit(2)
+            pending.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
+        sys.exit(2)
     else:
         time.sleep(2)
 else:
@@ -232,25 +234,31 @@ else:
         sys.exit(2)
 
 backup = target.with_name(target.name + ".backup-" + time.strftime("%Y%m%d-%H%M%S"))
+backup_created = False
 try:
     if hashlib.sha256(pending.read_bytes()).hexdigest() != expected:
         raise RuntimeError("Контрольная сумма подготовленного обновления не совпала")
     if backup.exists():
         raise RuntimeError("Резервная копия уже существует")
     shutil.copy2(target, backup)
+    backup_created = True
     os.replace(pending, target)
     flags = 0x08000000 if sys.platform == "win32" else 0
     subprocess.Popen([executable, str(target), *args],
                      cwd=str(target.parent), close_fds=True, creationflags=flags)
 except Exception as exc:
     try:
-        if backup.is_file():
+        if backup_created and backup.is_file():
             shutil.copy2(backup, target)
     except Exception:
         pass
     try:
         target.with_name("Nicholas-update-error.txt").write_text(str(exc), encoding="utf-8")
     except Exception:
+        pass
+    try:
+        pending.unlink(missing_ok=True)
+    except OSError:
         pass
     if sys.platform == "win32":
         ctypes.windll.user32.MessageBoxW(None, "Не удалось обновить Николаса: " + str(exc),
@@ -10041,7 +10049,7 @@ class NicholasApp(QObject):
 
     def _github_update_worker(self) -> None:
         try:
-            self.github_update_checked.emit(fetch_nicholas_github_source(), "")
+            self.github_update_checked.emit(fetch_nicholas_update_via_npcore(), "")
         except Exception as exc:
             self.github_update_checked.emit(None, str(exc))
 
