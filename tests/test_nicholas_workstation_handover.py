@@ -49,7 +49,7 @@ class WorkstationHandoverTests(unittest.TestCase):
 
     def test_npcore_unpair_requires_explicit_approval_no_bypass(self):
         code = ast.unparse(method(WIZARD, "disconnect_npcore"))
-        self.assertIn("QMessageBox.question(", code)
+        self.assertIn("russian_question(", code)
         self.assertIn("QMessageBox.StandardButton.No", code)
         self.assertIn("if answer != QMessageBox.StandardButton.Yes:", code)
         self.assertLess(code.index("if answer != QMessageBox.StandardButton.Yes:"),
@@ -62,10 +62,8 @@ class WorkstationHandoverTests(unittest.TestCase):
         dialog = next(
             node for node in ast.walk(action)
             if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "question"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "QMessageBox"
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "russian_question"
         )
         message = ast.literal_eval(dialog.args[2])
         self.assertIn("ПК?\nМодель останется", message)
