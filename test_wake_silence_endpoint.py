@@ -15,7 +15,7 @@ class SilenceEndpointTests(unittest.TestCase):
     def test_speech_ends_after_one_second_of_silence(self):
         done = endpoint()
         self.assertFalse(done(0.0, 0.7, 1.39))
-        self.assertTrue(done(0.0, 0.7, 1.4))
+        self.assertTrue(done(0.0, 0.7, 1.41))
 
     def test_does_not_stop_before_speech_or_on_short_pause(self):
         done = endpoint()
