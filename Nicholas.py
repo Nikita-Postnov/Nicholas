@@ -10399,6 +10399,7 @@ class NicholasDiagnosticsDialog(QDialog):
         self.app = app
         self._probe_busy = set()
         self._probe_messages = {}
+        self._probe_history = deque(maxlen=12)
         self.probe_result.connect(self._finish_probe)
         self.setWindowTitle("Николас · Диагностика")
         self.resize(670, 480)
@@ -10446,6 +10447,10 @@ class NicholasDiagnosticsDialog(QDialog):
         text = "\n".join(f"{title}: {value}" for title, value in rows)
         for title, value in self._probe_messages.items():
             text += f"\n{title}: {value}"
+        if self._probe_history:
+            text += "\n\nИстория проверок текущего окна:"
+            for item in self._probe_history:
+                text += "\n" + item
         self.report.setPlainText(text)
 
     def _start_probe(self, name, worker):
@@ -10470,6 +10475,7 @@ class NicholasDiagnosticsDialog(QDialog):
     def _finish_probe(self, name, value):
         self._probe_busy.discard(name)
         self._probe_messages[name] = value
+        self._probe_history.append(f"{dt.datetime.now():%H:%M:%S} — {name}: {value}")
         button = self.network_button if name == "Проверка NPCore" else self.mic_button
         button.setEnabled(True)
         self.refresh_report()
