@@ -2280,19 +2280,21 @@ def _draw_newspaper(p: QPainter, pose: Pose) -> None:
     p.drawRect(r)
     p.setPen(_pen(_c(PAPER_D), 0.8))
     p.drawLine(QPointF(0, r.top() + 1), QPointF(0, r.bottom() - 1))
-    f = QFont("Georgia")
-    f.setStyleHint(QFont.StyleHint.Serif)
-    f.setPixelSize(6)
+    header = QRectF(r.left() + 1, r.top() + 1, r.width() - 2, 12.5)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_c("#172332"))
+    p.drawRect(header)
+    f = QFont("Segoe UI")
+    f.setStyleHint(QFont.StyleHint.SansSerif)
+    f.setPixelSize(10)
     f.setBold(True)
     p.setFont(f)
-    p.setPen(_c("#2b2b2b"))
-    p.setBrush(_c(PAPER))
-    p.drawRect(QRectF(r.left() + 1, r.top() + 1, r.width() - 2, 7.5))
-    p.drawText(QRectF(r.left() + 1, r.top() + 1, r.width() - 2, 7.5), Qt.AlignmentFlag.AlignCenter, "NP::TIMES")
+    p.setPen(_c("#ffffff"))
+    p.drawText(header, Qt.AlignmentFlag.AlignCenter, "NP TIMES")
     p.setPen(_pen(_c("#8a857b"), 0.9))
     for col_x in (r.left() + 3, r.left() + 30):
-        for k in range(6):
-            y = r.top() + 12 + k * 4.4
+        for k in range(5):
+            y = r.top() + 16 + k * 4.6
             p.drawLine(QPointF(col_x, y), QPointF(col_x + (22 if k % 3 else 15), y))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(_c("#9aa6b4"))
