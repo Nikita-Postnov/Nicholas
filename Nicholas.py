@@ -228,16 +228,7 @@ def enable_russian_qt_ui(app):
 
 
 def ask_russian_confirmation(parent, title: str, message: str) -> bool:
-    dialog = QMessageBox(parent)
-    dialog.setIcon(QMessageBox.Icon.Question)
-    dialog.setWindowTitle(title)
-    dialog.setText(message)
-    dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-    dialog.setDefaultButton(QMessageBox.StandardButton.No)
-    dialog.setEscapeButton(QMessageBox.StandardButton.No)
-    dialog.button(QMessageBox.StandardButton.Yes).setText("Да")
-    dialog.button(QMessageBox.StandardButton.No).setText("Нет")
-    return dialog.exec() == QMessageBox.StandardButton.Yes
+    return russian_question(parent, title, message) == QMessageBox.StandardButton.Yes
 
 
 def validate_nicholas_source(content: bytes) -> None:
