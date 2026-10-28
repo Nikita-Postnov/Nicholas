@@ -108,9 +108,14 @@ class NicholasMenuFlyoutTests(unittest.TestCase):
 
     def test_npcore_and_other_untouched_entries_remain_available(self):
         root = call_code("m", "addAction")
-        for label in ("Горячая клавиша", "Прятаться в полноэкранных приложениях",
-                      "Обновить с GitHub", "Выход"):
+        for label in ("Обновить с GitHub", "Выход"):
             self.assertIn(label, root)
+        self.assertNotIn("Горячая клавиша", root)
+        self.assertNotIn("Прятаться в полноэкранных приложениях", root)
+        self.assertIn("Горячая клавиша", call_code("npcore", "addAction"))
+        self.assertIn("hk.toggled.connect(self._toggle_hotkey)", ast.unparse(MENU))
+        self.assertIn("Прятаться в полноэкранных приложениях", call_code("settings", "addAction"))
+        self.assertIn("a.toggled.connect(lambda v: self._set('hide_fullscreen', v))", ast.unparse(MENU))
         self.assertIn("self.update_from_github", root)
         npcore = ast.unparse(MENU)
         self.assertIn("npcore.addAction", npcore)
