@@ -8865,6 +8865,40 @@ WINDOWS_PC_PHRASES = {
         "открой параметры виндовс", "открой параметры системы",
         "открой настройки компьютера",
     ),
+    "window_minimize": (
+        "сверни текущее окно", "сверни активное окно", "сверни последнее окно",
+        "минимизируй окно",
+    ),
+    "window_maximize": (
+        "разверни текущее окно", "разверни активное окно",
+        "разверни последнее окно", "увеличь окно на весь экран",
+    ),
+    "window_restore": (
+        "восстанови окно", "верни обычный размер окна",
+        "верни размер окна",
+    ),
+    "focus_browser": (
+        "переключись на браузер", "покажи браузер", "верни браузер",
+        "перейди в браузер",
+    ),
+    "focus_code": (
+        "переключись на vs code", "переключись в vs code",
+        "покажи visual studio code", "переключись на visual studio code",
+        "верни окно vs code",
+    ),
+    "media_play_pause": (
+        "поставь музыку на паузу", "поставь воспроизведение на паузу",
+        "продолжи воспроизведение", "возобнови воспроизведение",
+        "пауза", "плей пауза",
+    ),
+    "media_next": (
+        "следующий трек", "следующая песня", "переключи трек",
+        "включи следующий трек",
+    ),
+    "media_previous": (
+        "предыдущий трек", "предыдущая песня",
+        "включи предыдущий трек",
+    ),
 }
 WINDOWS_PC_CONFIRM = {
     "shutdown": ("Выключение компьютера",
@@ -8890,6 +8924,14 @@ WINDOWS_PC_TITLES = {
     "taskmgr": "Открыл диспетчер задач",
     "desktop": "Показал рабочий стол",
     "settings": "Открыл настройки Windows",
+    "window_minimize": "Свернул окно приложения",
+    "window_maximize": "Развернул окно приложения",
+    "window_restore": "Восстановил размер окна",
+    "focus_browser": "Переключился на окно браузера",
+    "focus_code": "Переключился на VS Code",
+    "media_play_pause": "Переключил паузу воспроизведения",
+    "media_next": "Переключил на следующий трек",
+    "media_previous": "Переключил на предыдущий трек",
 }
 
 
@@ -8943,6 +8985,83 @@ def parse_windows_pc_command(text: str) -> str | None:
     return None
 
 
+WINDOWS_FOCUS_APPS = {
+    "focus_browser": frozenset(("chrome.exe", "msedge.exe", "firefox.exe",
+                                 "brave.exe", "opera.exe", "vivaldi.exe")),
+    "focus_code": frozenset(("code.exe", "code - insiders.exe")),
+}
+
+
+def select_windows_target(candidates, action):
+    """Выбор по имени настоящего процесса, не по недоверенному заголовку окна."""
+    allowed = WINDOWS_FOCUS_APPS.get(action)
+    for hwnd, executable, title in candidates:
+        if type(hwnd) is not int or hwnd <= 0 or not isinstance(title, str) or not title.strip():
+            continue
+        if allowed is None or (isinstance(executable, str) and executable.casefold() in allowed):
+            return hwnd
+    return None
+
+
+def available_windows_targets():
+    """Только видимые верхнеуровневые окна других процессов, в системном Z-порядке."""
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    vp = ctypes.c_void_p
+    enum_callback = ctypes.WINFUNCTYPE(ctypes.c_bool, vp, vp)
+    u.EnumWindows.argtypes = [enum_callback, vp]
+    u.EnumWindows.restype = ctypes.c_bool
+    u.GetWindowThreadProcessId.argtypes = [vp, ctypes.POINTER(ctypes.c_uint32)]
+    u.GetWindowTextLengthW.argtypes = [vp]
+    u.GetWindowTextLengthW.restype = ctypes.c_int
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k.OpenProcess.restype = vp
+    k.QueryFullProcessImageNameW.argtypes = [vp, ctypes.c_uint32,
+                                              ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+    k.QueryFullProcessImageNameW.restype = ctypes.c_bool
+    k.CloseHandle.argtypes = [vp]
+    candidates = []
+    my_pid = os.getpid()
+
+    def collect(hwnd, ignored):
+        try:
+            if not u.IsWindowVisible(hwnd):
+                return True
+            if u.GetWindowLongW(hwnd, -20) & (0x80 | 0x08000000):
+                return True
+            length = u.GetWindowTextLengthW(hwnd)
+            if not 0 < length < 1024:
+                return True
+            pid = ctypes.c_uint32()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value or pid.value == my_pid:
+                return True
+            title = ctypes.create_unicode_buffer(length + 1)
+            u.GetWindowTextW(hwnd, title, length + 1)
+            if not title.value.strip():
+                return True
+            process = k.OpenProcess(0x1000, 0, pid.value)
+            if not process:
+                return True
+            try:
+                path = ctypes.create_unicode_buffer(1024)
+                size = ctypes.c_uint32(len(path))
+                if not k.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
+                    return True
+                exe = os.path.basename(path.value).casefold()
+            finally:
+                k.CloseHandle(process)
+            if exe in ("explorer.exe", "applicationframehost.exe") and title.value in ("", "Program Manager"):
+                return True
+            candidates.append((int(hwnd), exe, title.value))
+        except (OSError, ValueError, AttributeError):
+            pass
+        return True
+
+    if not u.EnumWindows(enum_callback(collect), None):
+        raise OSError("Не удалось получить список окон Windows")
+    return candidates
+
+
 def execute_windows_pc_command(action: str) -> str:
     """Только фиксированные WinAPI-команды; произвольный код или shell не выполняются."""
     if action not in WINDOWS_PC_TITLES:
@@ -8962,7 +9081,8 @@ def execute_windows_pc_command(action: str) -> str:
     elif action == "sleep":
         if not ctypes.windll.powrprof.SetSuspendState(False, False, False):
             raise OSError("Windows отклонила переход в спящий режим")
-    elif action in ("volume_up", "volume_down", "volume_toggle", "desktop"):
+    elif action in ("volume_up", "volume_down", "volume_toggle", "desktop",
+                    "media_play_pause", "media_next", "media_previous"):
         user32 = ctypes.windll.user32
 
         def key(code: int, pressed: bool) -> None:
@@ -8974,10 +9094,27 @@ def execute_windows_pc_command(action: str) -> str:
             key(0x44, False)
             key(0x5B, False)
         else:
-            code = {"volume_up": 0xAF, "volume_down": 0xAE, "volume_toggle": 0xAD}[action]
-            for _ in range(3 if action != "volume_toggle" else 1):
+            code = {"volume_up": 0xAF, "volume_down": 0xAE, "volume_toggle": 0xAD,
+                    "media_play_pause": 0xB3, "media_next": 0xB0,
+                    "media_previous": 0xB1}[action]
+            for _ in range(3 if action in ("volume_up", "volume_down") else 1):
                 key(code, True)
                 key(code, False)
+    elif action in ("window_minimize", "window_maximize", "window_restore",
+                    "focus_browser", "focus_code"):
+        hwnd = select_windows_target(available_windows_targets(), action)
+        if hwnd is None:
+            raise RuntimeError("Не нашёл подходящее открытое окно")
+        u = ctypes.windll.user32
+        if action in ("focus_browser", "focus_code"):
+            if u.IsIconic(hwnd):
+                u.ShowWindow(hwnd, 9)
+            if not u.SetForegroundWindow(hwnd):
+                raise OSError("Windows не разрешила переключение на окно")
+        else:
+            u.ShowWindow(hwnd, {"window_minimize": 6,
+                                "window_maximize": 3,
+                                "window_restore": 9}[action])
     elif action == "settings":
         os.startfile("ms-settings:")
     else:
@@ -10703,7 +10840,10 @@ class NicholasApp(QObject):
             "• Заблокируй экран / Переведи компьютер в спящий режим\n"
             "• Сделай громче / Сделай тише / Переключи звук\n"
             "• Открой калькулятор / блокнот / проводник / диспетчер задач\n"
-            "• Открой настройки Windows / Покажи рабочий стол\n\n"
+            "• Открой настройки Windows / Покажи рабочий стол\n"
+            "• Сверни активное окно / Разверни текущее окно / Восстанови окно\n"
+            "• Переключись на браузер / Переключись на VS Code\n"
+            "• Поставь воспроизведение на паузу / Следующий трек / Предыдущий трек\n\n"
             "Понимаю также короткие и разговорные варианты: «Выруби комп», "
             "«Сделай потише», «Запусти блокнот», «Николас, пожалуйста, выключи ПК».\n"
             "Команды из распознанной фразы обрабатываются локально до обращения к NPCore.\n\n"
