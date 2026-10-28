@@ -83,7 +83,7 @@ class WakeNameTests(unittest.TestCase):
         self.assertIn("vosk==0.3.45", installer)
         self.assertIn("--target", installer)
         self.assertIn("download_nicholas_wake_model(archive)", installer)
-        self.assertIn("NICHOLAS_VOSK_MIRRORS", SOURCE)
+        self.assertIn("NICHOLAS_VOSK_MIRRORS", SRC)
         self.assertIn("zipfile.ZipFile", installer)
         self.assertIn("350 * 1024 * 1024", installer)
         self.assertIn("os.replace(stage, root)", installer)
