@@ -25,6 +25,6 @@ jobs:
       - name: Test chat, tasks and GitHub updater
         run: python -m unittest discover -s tests -p "test_nicholas_*.py" -v
       - name: Test continuous voice session
-        run: python -m unittest test_voice_session test_voice_session_routing test_continuous_wake_integration test_wake_silence_endpoint test_wake_rearm_thread_race test_adaptive_mic_threshold test_polite_voice_commands -v
+        run: python -m unittest test_voice_session test_voice_session_routing test_continuous_wake_integration test_wake_silence_endpoint test_wake_rearm_thread_race test_adaptive_mic_threshold test_polite_voice_commands test_natural_window_phrases -v
       - name: Test Portable builder
         run: python -m unittest discover -s tests -p "test_build_portable.py" -v
