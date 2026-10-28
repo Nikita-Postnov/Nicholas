@@ -8433,29 +8433,15 @@ NICHOLAS_VOSK_MIRRORS = (
 NICHOLAS_VOSK_SHA256 = "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4"
 
 
-def nicholas_wake_match(phrase: str):
-    if not isinstance(phrase, str) or len(phrase) > 500:
-        return None
-    normalized = phrase.casefold().replace("ё", "е")
-    exact = re.search(r"(?<!\w)николас(?!\w)", normalized)
-    if exact:
-        return exact
-    #НП: Варианты имени допускаются только в начале фразы с безопасной командой.
-    candidate = re.match(r"^\s*(?:эй[ ,!:.—-]+)?(?:никола|николай)[ ,!:.—-]+(.+)$", normalized)
-    if candidate:
-        command = candidate.group(1).strip()
-        action = parse_windows_pc_command(command)
-        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
-            return re.search(r"никола(?:й)?", normalized)
-    return None
-
-
 def contains_nicholas_wake(phrase: str) -> bool:
-    return nicholas_wake_match(phrase) is not None
+    return bool(isinstance(phrase, str) and
+                re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е")))
 
 
 def remaining_nicholas_command(phrase: str) -> str:
-    match = nicholas_wake_match(phrase)
+    if not isinstance(phrase, str):
+        return ""
+    match = re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е"))
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
 
 
@@ -8703,6 +8689,14 @@ class NicholasWakeListener(QObject):
                     segments.append(str(final.get("text") or ""))
                     words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
+                if not contains_nicholas_wake(phrase):
+                    #НП: Только безопасная известная команда допускает близкое звучание имени.
+                    alias = re.match(r"^\\s*(?:эй[ ,!:.—-]+)?(никола|николай)[ ,!:.—-]+(.+)$",
+                                     phrase.casefold().replace("ё", "е"))
+                    if alias:
+                        action = parse_windows_pc_command(alias.group(2).strip())
+                        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
+                            phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
                 heard_name = contains_nicholas_wake(phrase)
                 self.observed.emit(heard_name)
                 if heard_name:
