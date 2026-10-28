@@ -61,7 +61,7 @@ class WakeNameTests(unittest.TestCase):
     def test_background_audio_is_local_until_wake(self):
         source = ast.unparse(wake_method("_listen"))
         self.assertIn("from vosk import KaldiRecognizer, Model, SetLogLevel", source)
-        self.assertIn("_nicholas_record_microphone(stop)", source)
+        self.assertIn("_nicholas_record_microphone(stop, self.app.state.get('mic_sensitivity', 'normal'))", source)
         self.assertIn("contains_nicholas_wake(phrase)", source)
         self.assertIn("self.detected.emit(command_audio, phrase)", source)
         self.assertNotIn("companion.voice", source)
