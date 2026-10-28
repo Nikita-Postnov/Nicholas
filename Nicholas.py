@@ -11137,11 +11137,35 @@ class NicholasOfflineQueueDialog(QDialog):
 
 
 class PersistentCheckMenuFilter(QObject):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pressed_menu = None
+        self._pressed_action = None
+
     def eventFilter(self, obj, event):
         if not isinstance(obj, QMenu):
             return False
         kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            action = obj.actionAt(event.pos())
+            if (action is not None and action.isEnabled()
+                    and action.isCheckable() and action.menu() is None):
+                self._pressed_menu = obj
+                self._pressed_action = action
+                obj.setActiveAction(action)
+                return True
+            self._pressed_menu = None
+            self._pressed_action = None
         if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            if self._pressed_menu is obj:
+                action = self._pressed_action
+                self._pressed_menu = None
+                self._pressed_action = None
+                if (action is not None and action.isEnabled() and action.isCheckable()
+                        and action.menu() is None):
+                    if obj.actionAt(event.pos()) is action:
+                        action.trigger()
+                    return True
             action = obj.actionAt(event.pos())
             if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
                 action.trigger()
@@ -11153,7 +11177,6 @@ class PersistentCheckMenuFilter(QObject):
                 action.trigger()
                 return True
         return False
-
 
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
