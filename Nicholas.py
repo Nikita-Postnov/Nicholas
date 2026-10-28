@@ -9529,6 +9529,7 @@ HANDOVER_ITEMS = (
     "Проверены личные файлы; нужное сохранено с разрешения работодателя",
     "Выполнен выход из личных аккаунтов и браузерной синхронизации",
     "Отключена личная привязка NPCore",
+    "Отключена голосовая активация по имени «Николас»",
     "Проверены личные данные Николаса и другие персональные программы",
     "Корпоративные документы и средства защиты оставлены нетронутыми",
     "Передача компьютера согласована с ИТ-отделом",
@@ -9587,7 +9588,8 @@ class WorkstationHandoverDialog(QDialog):
                      ("Документы", home / "Documents"),
                      ("Загрузки", home / "Downloads"),
                      ("Изображения", home / "Pictures"),
-                     ("Данные Николаса", DATA_DIR))
+                     ("Данные Николаса", DATA_DIR),
+                     ("Локальная голосовая модель NicholasVoice", NICHOLAS_VOICE_DIR))
         for label, path in locations:
             item = QListWidgetItem(f"{label} — {path}")
             item.setData(Qt.ItemDataRole.UserRole, str(path))
@@ -9608,6 +9610,12 @@ class WorkstationHandoverDialog(QDialog):
         self.disconnect = QPushButton("Отключить NPCore на этом компьютере")
         self.disconnect.clicked.connect(self.disconnect_npcore)
         layout.addWidget(self.disconnect)
+        self.wake_status = QLabel()
+        self.wake_status.setWordWrap(True)
+        layout.addWidget(self.wake_status)
+        self.disable_wake = QPushButton("Отключить активацию по имени")
+        self.disable_wake.clicked.connect(self.disable_voice_activation)
+        layout.addWidget(self.disable_wake)
         notice = QLabel(
             "Для полного сброса Windows, удаления профиля или переустановки ОС "
             "передай компьютер уполномоченному ИТ-специалисту."
@@ -9629,6 +9637,25 @@ class WorkstationHandoverDialog(QDialog):
         connected = self.app.rem.connected
         self.link_status.setText("NPCore: " + ("подключён" if connected else "локально отключён"))
         self.disconnect.setEnabled(connected)
+        awake = bool(self.app.state.get("wake_by_name", True))
+        self.wake_status.setText(
+            "Активация по имени: " + ("включена" if awake else "отключена"))
+        self.disable_wake.setEnabled(awake)
+
+    def disable_voice_activation(self):
+        if not self.app.state.get("wake_by_name", True):
+            self.refresh_status()
+            return
+        answer = QMessageBox.question(
+            self, "Отключение голосовой активации",
+            "Отключить фоновое распознавание обращения «Николас» на этом ПК?\\n"
+            "Модель останется на диске для ручной проверки перед сдачей.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.app._toggle_wake(False)
+        self.refresh_status()
 
     def open_folder(self):
         item = self.folders.currentItem()
