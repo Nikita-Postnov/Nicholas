@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from enum import IntEnum, IntFlag
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,87 @@ def example_source():
             'if __name__ == "__main__":\n    pass\n' + "# filler\n" * 14000).encode()
 
 
+class FakeMessageBox:
+    class StandardButton(IntFlag):
+        Yes = 0x4000
+        No = 0x10000
+
+    class Icon(IntEnum):
+        Question = 4
+
+    instances = []
+    response = StandardButton.No
+
+    def __init__(self, parent):
+        self.parent = parent
+        self.labels = {}
+        self.icon = None
+        self.title = None
+        self.text = None
+        self.buttons = None
+        self.default = None
+        self.escape = None
+        self.instances.append(self)
+
+    def setIcon(self, value):
+        self.icon = value
+
+    def setWindowTitle(self, value):
+        self.title = value
+
+    def setText(self, value):
+        self.text = value
+
+    def setStandardButtons(self, value):
+        self.buttons = value
+
+    def setDefaultButton(self, value):
+        self.default = value
+
+    def setEscapeButton(self, value):
+        self.escape = value
+
+    def button(self, choice):
+        return SimpleNamespace(setText=lambda label: self.labels.__setitem__(choice, label))
+
+    def exec(self):
+        return self.response
+
+
 class NicholasUpdaterTests(unittest.TestCase):
+    def test_update_confirmation_has_russian_buttons_and_safe_default(self):
+        method = next(n for n in TREE.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "ask_russian_confirmation")
+        namespace = {"QMessageBox": FakeMessageBox}
+        exec(compile(ast.Module(body=[method], type_ignores=[]),
+                     "<russian-confirmation>", "exec"), namespace)
+        FakeMessageBox.instances.clear()
+        FakeMessageBox.response = FakeMessageBox.StandardButton.No
+        confirmation = namespace["ask_russian_confirmation"]
+        self.assertFalse(confirmation(None, "Обновление Николаса", "Проверить обновление?"))
+        box = FakeMessageBox.instances[-1]
+        self.assertEqual(box.title, "Обновление Николаса")
+        self.assertEqual(box.text, "Проверить обновление?")
+        self.assertEqual(box.icon, FakeMessageBox.Icon.Question)
+        self.assertEqual(box.buttons, FakeMessageBox.StandardButton.Yes | FakeMessageBox.StandardButton.No)
+        self.assertEqual(box.labels, {
+            FakeMessageBox.StandardButton.Yes: "Да",
+            FakeMessageBox.StandardButton.No: "Нет",
+        })
+        self.assertEqual(box.default, FakeMessageBox.StandardButton.No)
+        self.assertEqual(box.escape, FakeMessageBox.StandardButton.No)
+        FakeMessageBox.response = FakeMessageBox.StandardButton.Yes
+        self.assertTrue(confirmation(None, "Обновление Николаса", "Подтверди?"))
+
+    def test_updater_uses_localized_confirmation_instead_of_native_question(self):
+        app = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
+        update = next(n for n in app.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "_github_update_finished")
+        source = ast.unparse(update)
+        self.assertIn("ask_russian_confirmation(", source)
+        self.assertNotIn("QMessageBox.question(", source)
+        self.assertIn("stage_nicholas_update(", source)
+
     def test_menu_has_github_update_command(self):
         app = next(node for node in TREE.body if isinstance(node, ast.ClassDef) and node.name == "NicholasApp")
         menu = next(node for node in app.body if isinstance(node, ast.FunctionDef) and node.name == "build_menu")

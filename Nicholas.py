@@ -167,6 +167,19 @@ def fetch_nicholas_update_via_npcore() -> bytes:
 
 
 
+def ask_russian_confirmation(parent, title: str, message: str) -> bool:
+    dialog = QMessageBox(parent)
+    dialog.setIcon(QMessageBox.Icon.Question)
+    dialog.setWindowTitle(title)
+    dialog.setText(message)
+    dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    dialog.setDefaultButton(QMessageBox.StandardButton.No)
+    dialog.setEscapeButton(QMessageBox.StandardButton.No)
+    dialog.button(QMessageBox.StandardButton.Yes).setText("Да")
+    dialog.button(QMessageBox.StandardButton.No).setText("Нет")
+    return dialog.exec() == QMessageBox.StandardButton.Yes
+
+
 def validate_nicholas_source(content: bytes) -> None:
     if not 100_000 <= len(content) <= 1_250_000:
         raise ValueError("неожиданный размер Nicholas.py")
@@ -10378,15 +10391,12 @@ class NicholasApp(QObject):
             if hashlib.sha256(SCRIPT_PATH.read_bytes()).digest() == hashlib.sha256(content).digest():
                 QMessageBox.information(None, "Обновление Николаса", "Уже установлена актуальная версия из main.")
                 return
-            choice = QMessageBox.question(
+            if not ask_russian_confirmation(
                 None, "Обновление Николаса",
                 "Загружена другая версия Nicholas.py из приватного GitHub (ветка main).\n\n"
                 "Заменить текущий файл? Будет создана резервная копия, затем Николас перезапустится.\n"
                 "Настройки и данные NPCore не удаляются.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if choice != QMessageBox.StandardButton.Yes:
+            ):
                 return
             pending = stage_nicholas_update(SCRIPT_PATH, content)
             args = [arg for arg in sys.argv[1:] if not arg.startswith("--launcher=")]
