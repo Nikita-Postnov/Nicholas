@@ -9035,6 +9035,11 @@ WINDOWS_PC_PHRASES = {
         "сверни открытое окно", "сверни окно", "сверни это окно", "убери это окно",
         "минимизируй окно",
     ),
+    "window_close": (
+        "закрой активное окно", "закрой текущее окно", "закрой открытое окно",
+        "закрой это окно", "закрой окно", "закрыть активное окно",
+        "закрыть текущее окно", "закрыть окно",
+    ),
     "window_maximize": (
         "разверни текущее окно", "разверни активное окно",
         "разверни последнее окно", "разверни это окно", "увеличь окно на весь экран",
@@ -9091,6 +9096,7 @@ WINDOWS_PC_TITLES = {
     "desktop": "Показал рабочий стол",
     "settings": "Открыл настройки Windows",
     "window_minimize": "Свернул окно приложения",
+    "window_close": "Отправил запрос на закрытие окна",
     "window_maximize": "Развернул окно приложения",
     "window_restore": "Восстановил размер окна",
     "focus_browser": "Переключился на окно браузера",
@@ -9140,6 +9146,7 @@ CUSTOM_VOICE_ACTIONS = {
     "explorer": "Открыть проводник",
     "desktop": "Показать рабочий стол",
     "window_minimize": "Свернуть окно",
+    "window_close": "Закрыть активное окно",
     "window_maximize": "Развернуть окно",
     "window_restore": "Восстановить окно",
     "taskmgr": "Открыть диспетчер задач",
@@ -9322,12 +9329,15 @@ def execute_windows_pc_command(action: str) -> str:
                 key(code, True)
                 key(code, False)
     elif action in ("window_minimize", "window_maximize", "window_restore",
-                    "focus_browser", "focus_code"):
+                    "window_close", "focus_browser", "focus_code"):
         hwnd = select_windows_target(available_windows_targets(), action)
         if hwnd is None:
             raise RuntimeError("Не нашёл подходящее открытое окно")
         u = ctypes.windll.user32
-        if action in ("focus_browser", "focus_code"):
+        if action == "window_close":
+            if not u.PostMessageW(hwnd, 0x0010, 0, 0):
+                raise OSError("Windows не удалось отправить запрос на закрытие окна")
+        elif action in ("focus_browser", "focus_code"):
             if u.IsIconic(hwnd):
                 u.ShowWindow(hwnd, 9)
             if not u.SetForegroundWindow(hwnd):
