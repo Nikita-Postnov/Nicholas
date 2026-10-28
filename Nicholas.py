@@ -8613,13 +8613,11 @@ class NicholasWakeListener(QObject):
 
     def refresh(self):
         if (self.app._quitting or self.paused or
-                not self.app.state.get("wake_by_name", True) or not self.app.rem.connected or
+                not self.app.state.get("wake_by_name", True) or
                 (self.app._npcore_chat is not None and self.app._npcore_chat.isVisible())):
             self.stop()
             if not self.app.state.get("wake_by_name", True):
                 self.set_status("Выключено")
-            elif not self.app.rem.connected:
-                self.set_status("Ожидает подключения NPCore")
             return
         if self.failed or self.installing or time.monotonic() < self._retry_at:
             return
@@ -10951,13 +10949,21 @@ class NicholasApp(QObject):
         command = remaining_nicholas_command(phrase)
         self.open_npcore_chat()
         dlg = self._npcore_chat
+        dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
+                           "🎙 Услышал «Николас». Проверяю команду…")
         if (command and not self.rem.connected and
                 (parse_windows_pc_command(command) or
                  allowed_program_for_phrase(command, self.state.get("allowed_programs", [])))):
             dlg._voice_auto = False
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
-        if not command or not wav or not self.rem.connected:
+        if not command:
+            return
+        if not self.rem.connected:
+            dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
+            return
+        if not wav:
+            dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
             return
         dlg._voice_request = True
         dlg.status.setText("🎙 Услышал «Николас». Обрабатываю команду…")
