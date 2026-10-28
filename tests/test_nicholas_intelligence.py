@@ -77,7 +77,7 @@ class ContextualWindowsTests(unittest.TestCase):
              "WINDOWS_PC_TITLES": {"shutdown": "Выключение Windows запрошено",
                                    "calculator": "Открыл калькулятор"},
              "WINDOWS_PC_CONFIRM": {"shutdown": ("Выключение", "Сохрани документы")},
-             "QMessageBox": Confirm,
+             "QMessageBox": Confirm, "russian_question": Confirm.question,
              "execute_windows_pc_command": Mock(side_effect=AssertionError("No execution")),
              "subprocess": __import__("subprocess")}
         )
