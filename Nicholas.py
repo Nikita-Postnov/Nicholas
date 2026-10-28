@@ -8321,8 +8321,8 @@ def download_nicholas_wake_model(archive: Path) -> str:
                     time.sleep(1)
     raise RuntimeError(
         "Не удалось скачать русскую модель распознавания ни из одного источника. "
-        "Проверь доступ к alphacephei.com и huggingface.co.\\n"
-        + "\\n".join(failures[-4:]))
+        "Проверь доступ к alphacephei.com и huggingface.co.\n"
+        + "\n".join(failures[-4:]))
 
 
 def install_nicholas_wake_assets() -> None:
@@ -8486,8 +8486,8 @@ class NicholasWakeListener(QObject):
             self.set_status("Ошибка установки модели")
             QMessageBox.warning(None, "Николас · активация по имени",
                                 "Не удалось завершить установку локальной модели.\\n"
-                                "Николас и NPCore продолжают работать как обычно.\\n\\n"
-                                + str(error)[:2400] + "\\n\\n"
+                                "Николас и NPCore продолжают работать как обычно.\n\n"
+                                + str(error)[:2400] + "\n\n"
                                 "Повторить: Настройки Николаса → Поведение → Установить локальную модель…")
         else:
             self.failed = False
