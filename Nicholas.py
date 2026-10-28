@@ -10952,6 +10952,18 @@ class NicholasApp(QObject):
         self.wake._reset_failures()
         self.wake.pause()
         command = remaining_nicholas_command(phrase)
+        action = parse_windows_pc_command(command) if command else None
+        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
+            try:
+                result = execute_windows_pc_command(action)
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                self.pet.say("status", force=True,
+                             report="Не удалось выполнить команду: " + str(exc)[:120])
+            else:
+                self.pet.say("status", force=True, report=result)
+            finally:
+                self.wake.resume()
+            return
         self.open_npcore_chat()
         dlg = self._npcore_chat
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
