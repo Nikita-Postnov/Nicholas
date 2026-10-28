@@ -68,7 +68,7 @@ class NPCoreUnifiedMenuTests(unittest.TestCase):
         code = ast.unparse(MENU)
         self.assertIn("m.addMenu('LaptopCare')", code)
         self.assertIn("Обновить с GitHub", code)
-        self.assertIn("m.addMenu('Звуки для спокойствия')", code)
+        self.assertIn("settings.addMenu('Звуки для спокойствия')", code)
         self.assertEqual(len(call_labels("m", "addMenu")), len(set(call_labels("m", "addMenu"))))
 
     def test_error_messages_point_to_new_menu(self):
