@@ -16,7 +16,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("probe_result.connect", source)
         self.assertIn("Проверить NPCore", source)
         self.assertIn("Проверить микрофон", source)
-        self.assertIn("waveInGetNumDevs", source)
+        self.assertIn("probe_nicholas_microphone_capture", source)
         self.assertIn("timeout=7", source)
         self.assertIn("deque(maxlen=12)", source)
         self.assertIn("История проверок текущего окна", source)
