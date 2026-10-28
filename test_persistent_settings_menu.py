@@ -21,7 +21,11 @@ class PersistentMenuTests(unittest.TestCase):
 
     def test_mouse_and_keyboard_are_supported(self):
         code = ast.unparse(menu_filter)
+        self.assertIn("MouseButtonPress", code)
         self.assertIn("MouseButtonRelease", code)
+        self.assertIn("self._pressed_menu", code)
+        self.assertIn("self._pressed_action", code)
+        self.assertIn("obj.setActiveAction(action)", code)
         self.assertIn("KeyPress", code)
         self.assertIn("Key_Return", code)
         self.assertIn("Key_Space", code)
