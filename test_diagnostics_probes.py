@@ -22,6 +22,14 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("История проверок текущего окна", source)
         self.assertIn("_probe_history.append", source)
 
+    def test_voice_settings_and_retry_failures_are_visible(self):
+        function = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                        and node.name == "nicholas_diagnostic_lines")
+        source = ast.unparse(function)
+        self.assertIn("Чувствительность микрофона", source)
+        self.assertIn("Ошибок микрофона подряд", source)
+        self.assertIn("mic_sensitivity", source)
+
     def test_no_background_capture_or_sensitive_output(self):
         source = ast.unparse(DIALOG)
         self.assertNotIn("waveInOpen", source)
