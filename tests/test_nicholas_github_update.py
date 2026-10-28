@@ -262,7 +262,7 @@ class NicholasUpdaterTests(unittest.TestCase):
             backups = list(Path(temp).glob("Nicholas.py.backup-*"))
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "old = 'working'\n")
-            self.assertIn("аварийно завершился", (Path(temp) / "Nicholas-update-error.txt").read_text())
+            self.assertIn("завершился до подтверждения", (Path(temp) / "Nicholas-update-error.txt").read_text())
             self.assertFalse(list(Path(temp).glob(".Nicholas-update-ready-*")))
 
     @unittest.skipIf(sys.platform == "win32", "Helper test uses a Linux background process")
