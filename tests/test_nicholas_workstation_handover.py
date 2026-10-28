@@ -43,7 +43,7 @@ class WorkstationHandoverTests(unittest.TestCase):
             self.assertNotIn(forbidden, code)
         self.assertIn("QCheckBox(label)", code)
         self.assertNotIn("setChecked(True)", code)
-        self.assertIn("Удаление", code)
+        self.assertIn("ничего не удаляет", code)
         self.assertIn("ИТ-", code)
 
     def test_npcore_unpair_requires_explicit_approval_no_bypass(self):
