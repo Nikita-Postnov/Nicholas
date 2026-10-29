@@ -11479,6 +11479,23 @@ class NicholasApp(QObject):
             finally:
                 self.wake.resume()
             return
+        program = allowed_program_for_phrase(command, self.state.get("allowed_programs", [])) if command else None
+        if program is not None:
+            path = Path(program["path"])
+            try:
+                if not IS_WIN or not path.is_file() or path.is_symlink():
+                    raise OSError("Программа отсутствует либо путь больше не разрешён")
+                subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                                 close_fds=True, creationflags=CREATE_NO_WINDOW)
+                message = f'Запустил «{program["name"]}».'
+            except OSError as exc:
+                message = "Не удалось запустить программу: " + str(exc)[:200]
+            try:
+                if pet is not None:
+                    pet.say("status", force=True, report=message)
+            finally:
+                self.wake.resume()
+            return
         self.open_npcore_chat()
         dlg = self._npcore_chat
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
