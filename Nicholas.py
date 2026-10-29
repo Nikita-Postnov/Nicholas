@@ -11445,7 +11445,7 @@ class NicholasApp(QObject):
         self.wake._fails += 1
         self.wake.set_status(message)
         log.warning("wake listener attempt %s: %s", self.wake._fails, message)
-        delay = min(300, 15 * 2 ** min(self.wake._fails, 5))
+        delay = min(300, 15 * 2 ** min(max(self.wake._fails - 1, 0), 5))
         self.wake._retry_at = time.monotonic() + delay
         self.wake.set_status(f"Микрофон временно недоступен. Повторная попытка через {delay} с.")
         QTimer.singleShot(delay * 1000, self.wake.refresh)
