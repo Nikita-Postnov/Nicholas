@@ -11489,10 +11489,12 @@ class NicholasApp(QObject):
             return
         if not self.rem.connected:
             dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
+            dlg.hide()
             self.wake.resume()
             return
         if not wav:
             dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
+            dlg.hide()
             self.wake.resume()
             return
         dlg._voice_request = True
