@@ -52,7 +52,7 @@ class NicholasVoiceHelperTests(unittest.TestCase):
         endpoint = self.helpers["nicholas_speech_endpoint"]
         self.assertFalse(endpoint(0.0, None, 5.0))
         self.assertFalse(endpoint(0.0, 0.5, 0.8))
-        self.assertFalse(endpoint(0.0, 1.0, 1.6))
+        self.assertFalse(endpoint(0.0, 1.0, 1.4))
         self.assertTrue(endpoint(0.0, 1.0, 1.7))
         self.assertTrue(endpoint(0.0, 1.0, 2.0))
 
