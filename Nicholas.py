@@ -977,6 +977,9 @@ def paint_with_opacity(widget: QWidget, opacity: float, draw) -> None:
         op = 1.0
     p = QPainter(widget)
     try:                       # painter закрывается всегда: зависший painter оставляет «шлейфы» в окне
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(widget.rect(), Qt.GlobalColor.transparent)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         if op >= 0.995:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
