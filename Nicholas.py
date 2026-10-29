@@ -975,35 +975,27 @@ def paint_with_opacity(widget: QWidget, opacity: float, draw) -> None:
         op = 1.0 if opacity is None else max(0.05, min(1.0, float(opacity)))
     except (TypeError, ValueError):
         op = 1.0
+    dpr = widget.devicePixelRatioF()
+    w, h = max(1, round(widget.width() * dpr)), max(1, round(widget.height() * dpr))
+    img = _LAYERS.get(id(widget))
+    if img is None or img.width() != w or img.height() != h:
+        img = _LAYERS[id(widget)] = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(dpr)
+    img.fill(Qt.GlobalColor.transparent)
+    q = QPainter(img)
+    try:
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        draw(q)
+    finally:
+        q.end()
     p = QPainter(widget)
-    try:                       # painter закрывается всегда: зависший painter оставляет «шлейфы» в окне
+    try:
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(widget.rect(), Qt.GlobalColor.transparent)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        if op >= 0.995:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-            draw(p)
-            return
-        dpr = widget.devicePixelRatioF()
-        w, h = max(1, round(widget.width() * dpr)), max(1, round(widget.height() * dpr))
-        img = _LAYERS.get(id(widget))
-        if img is None or img.width() != w or img.height() != h:
-            img = _LAYERS[id(widget)] = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
-        img.setDevicePixelRatio(dpr)
-        img.fill(Qt.GlobalColor.transparent)
-        q = QPainter(img)
-        try:
-            q.setRenderHint(QPainter.RenderHint.Antialiasing)
-            q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-            draw(q)
-        finally:
-            q.end()
         p.setOpacity(op)
         p.drawImage(0, 0, img)
     finally:
         p.end()
-
 
 def _c(h: str, a: float = 1.0) -> QColor:
     c = QColor(h)
