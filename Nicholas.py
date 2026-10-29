@@ -10823,7 +10823,9 @@ def allowed_program_for_phrase(text, entries):
     phrase = text.strip().casefold().replace("ё", "е")
     phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
-    phrase = re.sub(r"[,!:;?]+", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
+    phrase = re.sub(r"\s+", " ", phrase).strip()
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
     match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?(.+)", phrase)
     if not match:
@@ -10852,7 +10854,9 @@ def allowed_program_focus_for_phrase(text, entries):
     phrase = text.strip().casefold().replace("ё", "е")
     phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
-    phrase = re.sub(r"[,!:;?]+", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
+    phrase = re.sub(r"\s+", " ", phrase).strip()
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
     match = re.fullmatch(r"(?:переключись на|перейди в|покажи)\s+(.+)", phrase)
     if not match:
