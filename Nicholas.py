@@ -8314,7 +8314,7 @@ def _nicholas_wav_bytes(data: bytes, rate: int) -> bytes:
 
 def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float) -> bool:
     """Заканчиваем запись, когда после речи наступила достаточная тишина."""
-    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.7
+    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.5
 
 
 def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") -> float:
@@ -8414,7 +8414,7 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
             elapsed = time.monotonic() - begin
             if nicholas_speech_endpoint(begin, last_speech, time.monotonic()):
                 break
-            if last_speech is None and elapsed > 8.0:
+            if last_speech is None and elapsed > 3.5:
                 return b""
         if last_speech is None and not stop.is_set():
             return b""
