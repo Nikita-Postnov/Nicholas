@@ -9625,6 +9625,14 @@ class NPCoreChatDialog(QDialog):
         self.status.setText("Распознаю речь через Whisper…")
         self.app.companion.voice(wav)
 
+    def _is_voice_transcription_artifact(self, text):
+        normalized = " ".join(text.casefold().replace("ё", "е").split())
+        return bool(re.search(
+            r"^(?:субтитры\\s+(?:сделал|сделала|подготовил|подготовила)|"
+            r"субтитры\\s+от|перевод\\s+и\\s+субтитры)\\b",
+            normalized,
+        ))
+
     def voice_result(self, data, err):
         self._voice_request = False
         if not self.isVisible():
@@ -9637,6 +9645,10 @@ class NPCoreChatDialog(QDialog):
         if not text:
             self._voice_auto = False
             self.status.setText("Речь не распознана. Попробуй ещё раз.")
+            return
+        if self._is_voice_transcription_artifact(text):
+            self._voice_auto = False
+            self.status.setText("Whisper распознал постороннюю фразу о субтитрах. Команда не отправлена. Повтори запрос.")
             return
         self.edit.setPlainText(text)
         if self._handle_pc_command(text, is_voice=True):
