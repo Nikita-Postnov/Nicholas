@@ -67,7 +67,7 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import (QAbstractNativeEventFilter, QLibraryInfo, QLocale, QObject,
-                            QPoint, QPointF, QRectF, Qt, QTimer, QTranslator, Signal, QEvent)
+                            QPoint, QPointF, QRectF, Qt, QTimer, QTranslator, Signal)
     from PySide6.QtGui import (QActionGroup, QColor, QCursor, QFont, QFontMetricsF,
                                QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
                                QPolygonF, QTransform)
@@ -3198,8 +3198,8 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
-    "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
-    "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
+    "weather_last": None, "hotkey": True, "wake_by_name": True, "capture_queue": [],
+    "allowed_programs": [],
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
@@ -3652,7 +3652,6 @@ ACT_DUR = {
     "tie": (2.4, 3.0), "scratch": (1.8, 2.6), "rub": (1.4, 2.0),
     "beard": (2.6, 4.0), "drum": (2.4, 3.6), "cross": (4.0, 7.0), "knuckles": (1.6, 1.6), "cuff": (1.8, 2.2),
     "report": (3.0, 3.0), "breathe": (5.0, 8.0), "umbrella": (4.0, 4.0), "matrix": (6.0, 7.0),
-    "wake_ack": (1.5, 1.5),
     "high_five_offer": (6.0, 6.0), "high_five": (1.3, 1.3), "handshake": (1.6, 1.6), "point_cursor": (2.0, 2.0),
     "handshake_offer": (6.0, 6.0), "point_cursor_l": (2.0, 2.0), "umbrella_shake": (2.3, 2.3),
     "brush": (2.2, 2.2), "warm_hands": (2.6, 3.6), "fan": (2.4, 3.4), "startle": (0.6, 0.6),
@@ -3686,12 +3685,6 @@ URGENT_ACTS = {"fall", "oops", "dangle", "land", "crash", "dance", "jump", "caug
                "wake", "knuckles"}
 SEAT_TIME = 0.5            # сесть / встать, с
 TURN_TIME = 0.24           # повернуться из профиля в анфас и обратно, с
-
-
-def turn_body_width(progress: float) -> float:
-    """При повороте сохраняем объем силуэта: сжатие не превышает 16%."""
-    k = max(0.0, min(1.0, progress))
-    return 1.0 - 0.16 * math.sin(math.pi * k)
 LAP_SPOTS = {"hand_l", "hand_r", "ground", "open", "show", "tuck", "hug"}
 # формы кистей по занятиям (None — обычная); рука с ноутбуком всегда его держит
 HAND_SHAPES = {
@@ -6294,18 +6287,6 @@ class Pet(QWidget):
             pose.mouth, pose.eyes = "o", "happy"
             pose.bob += math.sin(now * 6) * 0.8
             fx.append("notes")
-        elif a == "wake_ack":
-            #НП: Открытый ноутбук поддерживается левой рукой; правая приветствует.
-            k = _smooth(min(1.0, t / 0.25)) * _smooth(min(1.0, (self.act_dur - t) / 0.3))
-            pose.laptop = "open"
-            pose.hands = ((-19.0, -58.0), (23.5 + 10.0 * k, -49.0 - 58.0 * k))
-            pose.grip = (True, False)
-            pose.hand_shape = ("rest", "open")
-            pose.head_tilt = -3.0 * k
-            pose.body_tilt = 1.6 * k
-            pose.bob -= 1.1 * k
-            pose.look = (0.0, -0.5 * k)
-            pose.eyes, pose.mouth, pose.brows = "happy", "smile", "raised"
         elif a == "wave":
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
@@ -6393,23 +6374,15 @@ class Pet(QWidget):
             pose.hands = ((-3.5 + rr, -63.0 - abs(rr) * 0.3), (3.5 - rr, -64.0 + abs(rr) * 0.3))
             pose.eyes, pose.mouth, pose.brows = "happy", "grin", "raised"
         elif a == "high_five_offer":                    # ладонь поднята и ждёт; чуть «подманивает»
-            k = _smooth(min(1.0, t / 0.35)) * _smooth(min(1.0, (self.act_dur - t) / 0.4))
+            k = _smooth(min(1.0, t / 0.35))
             beckon = math.sin(now * 3.2) * 1.4
             pose.hands = (L, (23.5 + (30.0 - 23.5) * k, -49.0 + (-104.0 + beckon + 49.0) * k))
-            pose.laptop = "open"
-            pose.grip = (True, False)
-            pose.hand_shape = ("rest", "palm")
             pose.eyes = "happy" if (t % 2.6) > 0.4 else "open"
             pose.mouth, pose.brows = "grin", "raised"
             pose.body_tilt = 2.5 * k
         elif a == "high_five":                          # хлопок: ладонь вперёд-вверх, отдача, звёздочки
             hit = math.exp(-max(0.0, t - 0.06) * 9.0) if t >= 0.06 else 0.0
-            release = _smooth(min(1.0, (self.act_dur - t) / 0.45))
-            pose.hands = (L, (23.5 + (4.5 + 3.0 * hit) * release,
-                               -49.0 + (-59.0 + 7.0 * hit) * release))
-            pose.laptop = "open"
-            pose.grip = (True, False)
-            pose.hand_shape = ("rest", "palm")
+            pose.hands = (L, (28.0 + 3.0 * hit, -108.0 + 7.0 * hit))
             pose.sparks = (0.0, hit)
             pose.eyes, pose.mouth, pose.brows = "happy", "grin", "raised"
             pose.bob = 1.6 * hit
@@ -6977,9 +6950,9 @@ class Pet(QWidget):
             if k >= 1.0:
                 self._turn = None
             elif k < 0.5:
-                return dc_replace(self._turn["old"], squeeze=turn_body_width(k))
+                return dc_replace(self._turn["old"], squeeze=1.0 - 0.9 * k)
             else:
-                pose.squeeze = turn_body_width(k)
+                pose.squeeze = 0.55 + 0.9 * (k - 0.5)
         self._shown_pose = pose
         return pose
 
@@ -8339,19 +8312,7 @@ def _nicholas_wav_bytes(data: bytes, rate: int) -> bytes:
     return memory.getvalue()
 
 
-def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float) -> bool:
-    """Заканчиваем запись, когда после речи наступила достаточная тишина."""
-    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.7
-
-
-def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") -> float:
-    """Ограниченный порог речи с выбранной пользователем чувствительностью."""
-    multipliers = {"high": 0.75, "normal": 1.0, "low": 1.3}
-    multiplier = multipliers.get(sensitivity, 1.0)
-    return max(300.0, min(2000.0, max(350.0, min(1800.0, noise_floor * 3.0)) * multiplier))
-
-
-def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "normal") -> bytes:
+def _nicholas_record_microphone(stop: threading.Event) -> bytes:
     """Windows WinMM capture. No QtMultimedia and no third-party audio packages."""
     if not IS_WIN:
         raise OSError("Запись микрофона доступна только в Windows")
@@ -8416,7 +8377,6 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
         chunks = []
         begin = time.monotonic()
         last_speech = None
-        noise_floor = 100.0
         while not stop.is_set() and time.monotonic() - begin < 20.0:
             kernel.WaitForSingleObject(event, 100)
             for hdr, _buffer in headers:
@@ -8430,16 +8390,13 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                     subsample = values[::16]
                     power = (sum(sample * sample for sample in subsample)
                              / max(1, len(subsample))) ** 0.5
-                    threshold = nicholas_voice_threshold(noise_floor, sensitivity)
-                    if power > threshold:
+                    if power > 450:
                         last_speech = time.monotonic()
-                    else:
-                        noise_floor = 0.96 * noise_floor + 0.04 * power
                 rc = mm.waveInAddBuffer(device, ctypes.byref(hdr), ctypes.sizeof(hdr))
                 if rc != 0:
                     raise OSError(f"Продолжение записи: код {rc}")
             elapsed = time.monotonic() - begin
-            if nicholas_speech_endpoint(begin, last_speech, time.monotonic()):
+            if last_speech is not None and elapsed > 0.9 and time.monotonic() - last_speech > 1.25:
                 break
             if last_speech is None and elapsed > 8.0:
                 return b""
@@ -8495,7 +8452,7 @@ def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
         if not isinstance(entry, dict):
             continue
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?")
-        if word not in ("николас", "никола", "николай"):
+        if word != "николас":
             continue
         timestamp = entry.get("end")
         if isinstance(timestamp, (int, float)) and math.isfinite(timestamp) and timestamp >= 0:
@@ -8620,7 +8577,6 @@ class NicholasWakeListener(QObject):
     notice = Signal(str)
     installed = Signal(str)
     healthy = Signal()
-    observed = Signal(bool)
 
     def __init__(self, app):
         super().__init__(app)
@@ -8633,24 +8589,11 @@ class NicholasWakeListener(QObject):
         self.installing = False
         self._fails = 0
         self._retry_at = 0.0
-        self.capture_count = 0
-        self.wake_count = 0
-        self.last_capture_at = 0.0
-        self.last_wake_at = 0.0
-        self.followup_deadline = 0.0
-        self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
 
     def set_status(self, status: str):
         self.status = status
-
-    def _on_observed(self, detected: bool):
-        self.capture_count += 1
-        self.last_capture_at = time.time()
-        if detected:
-            self.wake_count += 1
-            self.last_wake_at = self.last_capture_at
 
     def _reset_failures(self):
         self._fails = 0
@@ -8670,11 +8613,13 @@ class NicholasWakeListener(QObject):
 
     def refresh(self):
         if (self.app._quitting or self.paused or
-                not self.app.state.get("wake_by_name", True) or
+                not self.app.state.get("wake_by_name", True) or not self.app.rem.connected or
                 (self.app._npcore_chat is not None and self.app._npcore_chat.isVisible())):
             self.stop()
             if not self.app.state.get("wake_by_name", True):
                 self.set_status("Выключено")
+            elif not self.app.rem.connected:
+                self.set_status("Ожидает подключения NPCore")
             return
         if self.failed or self.installing or time.monotonic() < self._retry_at:
             return
@@ -8682,7 +8627,6 @@ class NicholasWakeListener(QObject):
             self.set_status("Нужна локальная модель")
             return
         if self.worker is not None and self.worker.is_alive():
-            QTimer.singleShot(250, self.refresh)
             return
         self.stop_event = threading.Event()
         stop = self.stop_event
@@ -8702,7 +8646,7 @@ class NicholasWakeListener(QObject):
             SetLogLevel(-1)
             model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
             while not stop.is_set():
-                wav = _nicholas_record_microphone(stop, self.app.state.get("mic_sensitivity", "normal"))
+                wav = _nicholas_record_microphone(stop)
                 if stop.is_set():
                     break
                 if not wav:
@@ -8729,35 +8673,9 @@ class NicholasWakeListener(QObject):
                     segments.append(str(final.get("text") or ""))
                     words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
-                if not contains_nicholas_wake(phrase):
-                    #НП: Только безопасная известная команда допускает близкое звучание имени.
-                    alias = re.match(r"^\\s*(?:эй[ ,!:.—-]+)?(никола|николай)[ ,!:.—-]+(.+)$",
-                                     phrase.casefold().replace("ё", "е"))
-                    if alias:
-                        action = parse_windows_pc_command(alias.group(2).strip())
-                        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
-                            phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
-                now = time.monotonic()
-                exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
-                if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать") and now < self.followup_deadline:
-                    self.followup_deadline = 0.0
-                    self.healthy.emit()
-                    continue
-                heard_name = contains_nicholas_wake(phrase)
-                followup = bool(phrase and not heard_name and now < self.followup_deadline)
-                self.observed.emit(heard_name)
-                if heard_name or followup:
-                    if followup:
-                        exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
-                        if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать"):
-                            self.followup_deadline = 0.0
-                            self.healthy.emit()
-                            continue
-                        phrase = "николас " + phrase
-                        command_audio = wav
-                    else:
-                        command_audio = trim_nicholas_wake_audio(wav, words)
-                    self.followup_deadline = now + 12.0
+                if contains_nicholas_wake(phrase):
+                    #НП: Только пост-активационная часть либо пустая запись, без утечки фоновой речи.
+                    command_audio = trim_nicholas_wake_audio(wav, words)
                     stop.set()
                     self.detected.emit(command_audio, phrase)
                     break
@@ -9005,14 +8923,13 @@ WINDOWS_PC_PHRASES = {
     "calculator": (
         "открой калькулятор", "запусти калькулятор",
         "включи калькулятор", "покажи калькулятор",
-        "открыть калькулятор", "запустить калькулятор", "включить калькулятор",
     ),
     "notepad": (
         "открой блокнот", "запусти блокнот",
-        "включи блокнот", "покажи блокнот", "открыть блокнот",
+        "включи блокнот", "покажи блокнот",
     ),
     "explorer": (
-        "открой проводник", "запусти проводник", "открыть проводник",
+        "открой проводник", "запусти проводник",
         "открой файловый менеджер", "открой папки",
     ),
     "taskmgr": (
@@ -9032,20 +8949,14 @@ WINDOWS_PC_PHRASES = {
     ),
     "window_minimize": (
         "сверни текущее окно", "сверни активное окно", "сверни последнее окно",
-        "сверни открытое окно", "сверни окно", "сверни это окно", "убери это окно",
         "минимизируй окно",
-    ),
-    "window_close": (
-        "закрой активное окно", "закрой текущее окно", "закрой открытое окно",
-        "закрой это окно", "закрой окно", "закрыть активное окно",
-        "закрыть текущее окно", "закрыть окно",
     ),
     "window_maximize": (
         "разверни текущее окно", "разверни активное окно",
-        "разверни последнее окно", "разверни это окно", "увеличь окно на весь экран",
+        "разверни последнее окно", "увеличь окно на весь экран",
     ),
     "window_restore": (
-        "восстанови окно", "восстанови это окно", "верни обычный размер окна",
+        "восстанови окно", "верни обычный размер окна",
         "верни размер окна",
     ),
     "focus_browser": (
@@ -9096,7 +9007,6 @@ WINDOWS_PC_TITLES = {
     "desktop": "Показал рабочий стол",
     "settings": "Открыл настройки Windows",
     "window_minimize": "Свернул окно приложения",
-    "window_close": "Отправил запрос на закрытие окна",
     "window_maximize": "Развернул окно приложения",
     "window_restore": "Восстановил размер окна",
     "focus_browser": "Переключился на окно браузера",
@@ -9140,62 +9050,7 @@ def looks_like_windows_intent(text: str) -> bool:
     ))
 
 
-CUSTOM_VOICE_ACTIONS = {
-    "calculator": "Открыть калькулятор",
-    "notepad": "Открыть блокнот",
-    "explorer": "Открыть проводник",
-    "desktop": "Показать рабочий стол",
-    "window_minimize": "Свернуть окно",
-    "window_close": "Закрыть активное окно",
-    "window_maximize": "Развернуть окно",
-    "window_restore": "Восстановить окно",
-    "taskmgr": "Открыть диспетчер задач",
-    "settings": "Открыть параметры Windows",
-    "volume_up": "Увеличить громкость",
-    "volume_down": "Уменьшить громкость",
-    "volume_toggle": "Включить или выключить звук",
-    "focus_browser": "Переключиться на браузер",
-    "focus_code": "Переключиться на VS Code",
-    "media_play_pause": "Воспроизведение или пауза",
-    "media_next": "Следующий трек",
-    "media_previous": "Предыдущий трек",
-}
-
-
-def normalize_voice_aliases(entries) -> dict:
-    if not isinstance(entries, dict):
-        return {}
-    result = {}
-    for phrase, action in list(entries.items())[:30]:
-        if not isinstance(phrase, str) or not isinstance(action, str):
-            continue
-        name = " ".join(phrase.casefold().replace("ё", "е").split())
-        if (action in CUSTOM_VOICE_ACTIONS and 3 <= len(name) <= 48
-                and re.fullmatch(r"[а-яa-z0-9 ]+", name)
-                and name not in result):
-            result[name] = action
-    return result
-
-
-def normalize_voice_macros(entries) -> dict:
-    if not isinstance(entries, dict):
-        return {}
-    result = {}
-    for name, steps in list(entries.items())[:12]:
-        if not isinstance(name, str) or not isinstance(steps, list):
-            continue
-        phrase = " ".join(name.casefold().replace("ё", "е").split())
-        if (not 3 <= len(phrase) <= 48 or
-                not re.fullmatch(r"[а-яa-z0-9 ]+", phrase) or
-                not 1 <= len(steps) <= 5 or
-                any(not isinstance(item, str) or item not in CUSTOM_VOICE_ACTIONS for item in steps)):
-            continue
-        if phrase not in result and parse_windows_pc_command(phrase) is None:
-            result[phrase] = steps[:]
-    return result
-
-
-def parse_windows_pc_command(text: str, aliases=None) -> str | None:
+def parse_windows_pc_command(text: str) -> str | None:
     """Распознаёт лишь самостоятельные команды Windows из явного белого списка."""
     if not isinstance(text, str) or len(text) > 130:
         return None
@@ -9204,12 +9059,12 @@ def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
-    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра|пожалуйста можешь)\s+", "", phrase)
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр)\s+", "", phrase)
     phrase = re.sub(r"\b(?:пэ\s+ка|пэка|пека)\b", "пк", phrase)
     for action, variants in WINDOWS_PC_PHRASES.items():
         if phrase in variants:
             return action
-    return normalize_voice_aliases(aliases).get(phrase) if aliases else None
+    return None
 
 
 WINDOWS_FOCUS_APPS = {
@@ -9329,15 +9184,12 @@ def execute_windows_pc_command(action: str) -> str:
                 key(code, True)
                 key(code, False)
     elif action in ("window_minimize", "window_maximize", "window_restore",
-                    "window_close", "focus_browser", "focus_code"):
+                    "focus_browser", "focus_code"):
         hwnd = select_windows_target(available_windows_targets(), action)
         if hwnd is None:
             raise RuntimeError("Не нашёл подходящее открытое окно")
         u = ctypes.windll.user32
-        if action == "window_close":
-            if not u.PostMessageW(hwnd, 0x0010, 0, 0):
-                raise OSError("Windows не удалось отправить запрос на закрытие окна")
-        elif action in ("focus_browser", "focus_code"):
+        if action in ("focus_browser", "focus_code"):
             if u.IsIconic(hwnd):
                 u.ShowWindow(hwnd, 9)
             if not u.SetForegroundWindow(hwnd):
@@ -9357,25 +9209,12 @@ def execute_windows_pc_command(action: str) -> str:
 
 
 #НП: Необязательная русская озвучка через локальный движок Windows/Qt; по умолчанию выключена.
-def nicholas_piper_assets():
-    #НП: Нейросетевой голос не требует установки в систему, файлы остаются рядом со скриптом.
-    folder = SCRIPT_PATH.parent / "NicholasVoice" / "Piper"
-    exe = folder / "piper.exe"
-    model = folder / "voices" / "ru_RU-dmitri-medium.onnx"
-    config = Path(str(model) + ".json")
-    if not all(path.is_file() for path in (exe, model, config)):
-        return None
-    return exe, model
-
-
 class NicholasSpeech(QObject):
-    #НП: Системная озвучка изолирована в дочернем процессе: сбой драйвера не закрывает Николаса.
     def __init__(self, app):
         super().__init__(app)
         self.app = app
         self.engine = None
         self.speech_type = None
-        self.process = None
         self.active = False
         self.chat = None
         self.wake_paused = False
@@ -9392,21 +9231,46 @@ class NicholasSpeech(QObject):
         return True
 
     def _ensure_engine(self) -> bool:
+        if self.engine is not None:
+            return True
         if not IS_WIN:
             self.problem = "Озвучивание доступно только в Windows."
             return False
-        if not shutil.which("powershell.exe"):
-            self.problem = "Windows PowerShell не найден. Озвучивание отключено."
+        try:
+            from PySide6.QtTextToSpeech import QTextToSpeech
+            if not QTextToSpeech.availableEngines():
+                self.problem = "В Portable Runtime нет доступного движка Qt TextToSpeech."
+                return False
+            engine = QTextToSpeech(self)
+            if engine.state() == QTextToSpeech.State.Error:
+                self.problem = "Windows не удалось запустить движок озвучивания."
+                engine.deleteLater()
+                return False
+            locales = engine.availableLocales()
+            russian = next((locale for locale in locales
+                            if locale.language() == QLocale.Language.Russian), None)
+            if russian is None:
+                self.problem = "В Windows отсутствует поддерживаемый русский голос."
+                engine.deleteLater()
+                return False
+            engine.setLocale(russian)
+            engine.setRate(max(-0.5, min(0.5, float(self.app.state.get("tts_rate", 0.0)))))
+            engine.setVolume(max(0.0, min(1.0, float(self.app.state.get("tts_volume", 0.8)))))
+            engine.stateChanged.connect(self._state_changed)
+            self.engine, self.speech_type = engine, QTextToSpeech
+            self.problem = ""
+            return True
+        except (ImportError, RuntimeError, ValueError, AttributeError) as exc:
+            self.problem = "Не удалось инициализировать озвучивание: " + str(exc)[:180]
+            log.warning("Nicholas TTS: %s", self.problem)
             return False
-        self.problem = ""
-        return True
 
     def speak(self, text: str, chat=None) -> bool:
         if not self.app.state.get("tts_on", False) or not isinstance(text, str) or not text.strip():
             return False
         if not self._ensure_engine():
             return False
-        spoken = re.sub(r"\\s+", " ", re.sub(r"[*_\\x60#|]+", " ", text)).strip()[:800]
+        spoken = re.sub(r"\s+", " ", re.sub(r"[*_\x60#|]+", " ", text)).strip()[:800]
         if not spoken:
             return False
         self.stop()
@@ -9418,79 +9282,32 @@ class NicholasSpeech(QObject):
         if wake is not None and chat is None and not wake.paused:
             wake.pause()
             self.wake_paused = True
-        encoded_text = base64.b64encode(spoken.encode("utf-8")).decode("ascii")
-        volume = int(max(0, min(100, 100 * float(self.app.state.get("tts_volume", 0.8)))))
-        rate = int(max(-10, min(10, 10 * float(self.app.state.get("tts_rate", 0.0)))))
-        piper = nicholas_piper_assets()
-        if piper is not None:
-            exe64 = base64.b64encode(str(piper[0]).encode("utf-8")).decode("ascii")
-            model64 = base64.b64encode(str(piper[1]).encode("utf-8")).decode("ascii")
-            script = (
-                "$ErrorActionPreference = 'Stop'; "
-                "[Console]::OutputEncoding = New-Object Text.UTF8Encoding($false); "
-                "$OutputEncoding = [Console]::OutputEncoding; "
-                "$decode = { param($v) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v)) }; "
-                f"$exe = & $decode '{exe64}'; $model = & $decode '{model64}'; "
-                f"$text = & $decode '{encoded_text}'; "
-                "$wav = Join-Path $env:TEMP ('nicholas-voice-' + [guid]::NewGuid().ToString('N') + '.wav'); "
-                "try { "
-                "$text | & $exe --model $model --output_file $wav; "
-                "if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $wav)) { exit 4 }; "
-                "Add-Type -AssemblyName System; "
-                "$player = New-Object System.Media.SoundPlayer($wav); "
-                "$player.PlaySync(); "
-                "} finally { Remove-Item -LiteralPath $wav -Force -ErrorAction SilentlyContinue }"
-            )
-        else:
-            script = (
-            "Add-Type -AssemblyName System.Speech; "
-            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            "try { "
-            "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'ru-*' } | Select-Object -First 1; "
-            "if ($null -eq $v) { exit 3 }; "
-            "$s.SelectVoice($v.VoiceInfo.Name); "
-            f"$s.Volume = {volume}; $s.Rate = {rate}; "
-            f"$s.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_text}'))); "
-            "} finally { $s.Dispose() }"
-            )
-        encoded_script = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        self.active = True
         try:
-            self.process = subprocess.Popen(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded_script],
-                shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
-            self.active = True
-            QTimer.singleShot(200, self._check_process)
+            self.engine.say(spoken)
             return True
-        except OSError as exc:
-            self.problem = "Не удалось запустить озвучивание: " + str(exc)[:180]
+        except (RuntimeError, ValueError) as exc:
+            self.problem = "Ошибка воспроизведения: " + str(exc)[:180]
             self._release()
             return False
 
-    def _check_process(self):
-        if not self.active or self.process is None:
-            return
-        rc = self.process.poll()
-        if rc is None:
-            QTimer.singleShot(200, self._check_process)
-            return
-        if rc != 0:
-            self.problem = "Движок озвучивания завершился с ошибкой (код " + str(rc) + ")."
-            log.warning("Nicholas TTS: %s", self.problem)
-        self.process = None
-        self._release()
-
     def set_rate(self, value: float) -> None:
         self.app._set("tts_rate", value)
+        if self.engine is not None:
+            self.engine.setRate(value)
 
     def set_volume(self, value: float) -> None:
         self.app._set("tts_volume", value)
+        if self.engine is not None:
+            self.engine.setVolume(value)
 
     def _state_changed(self, state) -> None:
-        pass
+        if self.speech_type is not None and state in (self.speech_type.State.Ready,
+                                                      self.speech_type.State.Error):
+            self._release()
 
     def _release(self):
-        if not self.active and not self.wake_paused and self.chat is None:
+        if not self.active:
             return
         self.active = False
         chat, self.chat = self.chat, None
@@ -9503,12 +9320,8 @@ class NicholasSpeech(QObject):
             chat._resume_voice()
 
     def stop(self) -> None:
-        process, self.process = self.process, None
-        if process is not None and process.poll() is None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+        if self.engine is not None and self.active:
+            self.engine.stop()
         self._release()
 
 
@@ -9874,14 +9687,10 @@ class NPCoreChatDialog(QDialog):
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
-        action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
+        action = parse_windows_pc_command(text) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
-            if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
-                return True
-            if program_phrase_needs_configuration(text, self.app.state.get("allowed_programs", [])):
-                self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
-                self.transcript.appendPlainText("\nНиколас: Для запуска этой программы один раз выбери её EXE в меню «Разрешённые программы».")
+            if callable(handler) and handler(text, self) is not None:
                 return True
             return False
         self._task_focus = None
@@ -9892,7 +9701,7 @@ class NPCoreChatDialog(QDialog):
         completed = False
         try:
             question = WINDOWS_PC_CONFIRM.get(action)
-            if action_override is not None and not (action == "calculator" and text.strip().casefold() in ("открыть калькулятор", "включить калькулятор")):
+            if action_override is not None:
                 label = WINDOWS_PC_TITLES[action]
                 extra = question[1] if question is not None else "Это действие запрошено через понимание свободной речи."
                 question = ("Подтверждение команды Николаса",
@@ -9928,10 +9737,7 @@ class NPCoreChatDialog(QDialog):
             return True
         finally:
             self._voice_action = False
-            if completed and is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"):
-                #НП: После голосового запуска приложения возвращаем фоновое прослушивание имени.
-                QTimer.singleShot(0, self.hide)
-            elif not completed or action not in ("shutdown", "restart", "lock", "sleep"):
+            if not completed or action not in ("shutdown", "restart", "lock", "sleep"):
                 self._resume_voice()
 
     def submit(self):
@@ -10579,37 +10385,11 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("NPCore", status),
         ("Последний успешный ответ NPCore", recent),
         ("Активация по имени", voice),
-        ("Чувствительность микрофона", {"high": "Высокая", "normal": "Обычная", "low": "Низкая"}.get(app.state.get("mic_sensitivity", "normal"), "Обычная")),
-        ("Ошибок микрофона подряд", str(getattr(app.wake, "_fails", 0))),
-        ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
-        ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
-        ("Последнее распознавание", dt.datetime.fromtimestamp(app.wake.last_wake_at).strftime("%H:%M:%S") if getattr(app.wake, "last_wake_at", 0) else "Нет"),
         ("Горячая клавиша", key),
         ("Обновление Nicholas", update_status),
         ("Процесс обновления", "Выполняется" if app._github_update_busy else "Не выполняется"),
         ("Предыдущая ошибка обновления", "Есть локальный отчёт" if error_file.is_file() else "Нет отчёта"),
     ]
-
-
-def probe_nicholas_microphone_capture(recorder=None, *, duration=1.5) -> str:
-    """Проверяет открытие устройства и запуск записи. Записанный звук не сохраняет."""
-    if not IS_WIN:
-        return "Проверка захвата доступна только в Windows."
-    record = recorder or _nicholas_record_microphone
-    stop = threading.Event()
-    timer = threading.Timer(duration, stop.set)
-    timer.daemon = True
-    timer.start()
-    try:
-        record(stop)
-    except OSError:
-        return "Не удалось открыть микрофон или начать запись. Проверь разрешения Windows и другие приложения."
-    except Exception:
-        return "Ошибка пробной записи. Проверь устройство и настройки Windows."
-    finally:
-        stop.set()
-        timer.cancel()
-    return "Захват микрофона запущен успешно. Качество и разборчивость речи не проверялись."
 
 
 class NicholasDiagnosticsDialog(QDialog):
@@ -10620,7 +10400,6 @@ class NicholasDiagnosticsDialog(QDialog):
         self._probe_busy = set()
         self._probe_messages = {}
         self._probe_history = deque(maxlen=12)
-        self._resume_wake_after_mic_probe = False
         self.probe_result.connect(self._finish_probe)
         self.setWindowTitle("Николас · Диагностика")
         self.resize(670, 480)
@@ -10697,9 +10476,6 @@ class NicholasDiagnosticsDialog(QDialog):
         self._probe_busy.discard(name)
         self._probe_messages[name] = value
         self._probe_history.append(f"{dt.datetime.now():%H:%M:%S} — {name}: {value}")
-        if name == "Проверка микрофона" and self._resume_wake_after_mic_probe:
-            self._resume_wake_after_mic_probe = False
-            self.app.wake.resume()
         button = self.network_button if name == "Проверка NPCore" else self.mic_button
         button.setEnabled(True)
         self.refresh_report()
@@ -10728,22 +10504,13 @@ class NicholasDiagnosticsDialog(QDialog):
         self._start_probe("Проверка NPCore", probe)
 
     def check_microphone(self):
-        if "Проверка микрофона" in self._probe_busy:
-            return
-        if not IS_WIN:
-            self._start_probe("Проверка микрофона", probe_nicholas_microphone_capture)
-            return
-        self._resume_wake_after_mic_probe = not self.app.wake.paused
-        if self._resume_wake_after_mic_probe:
-            self.app.wake.pause()
-
         def probe():
-            worker = self.app.wake.worker
-            if worker is not None and worker.is_alive():
-                worker.join(timeout=3.0)
-                if worker.is_alive():
-                    return "Фоновое прослушивание ещё не остановлено. Повтори проверку."
-            return probe_nicholas_microphone_capture()
+            if not IS_WIN:
+                return "Проверка устройств доступна только в Windows."
+            devices = ctypes.windll.winmm.waveInGetNumDevs()
+            if devices <= 0:
+                return "Windows не обнаружила устройства записи звука."
+            return f"Windows обнаружила устройств записи: {devices}. Это не проверка доступа или качества записи."
 
         self._start_probe("Проверка микрофона", probe)
 
@@ -10778,70 +10545,8 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
                 ntpath.basename(path).casefold() in dangerous):
             continue
         seen.add(folded)
-        program = {"name": alias, "path": ntpath.normpath(path)}
-        raw_aliases = item.get("aliases", [])
-        if isinstance(raw_aliases, list):
-            aliases = []
-            for raw in raw_aliases[:12]:
-                if not isinstance(raw, str):
-                    continue
-                value = " ".join(raw.casefold().replace("ё", "е").split())
-                if (3 <= len(value) <= 48 and re.fullmatch(r"[а-яa-z0-9 ]+", value)
-                        and value != folded and value not in aliases):
-                    aliases.append(value)
-                if len(aliases) >= 10:
-                    break
-            if aliases:
-                program["aliases"] = aliases
-        result.append(program)
+        result.append({"name": alias, "path": ntpath.normpath(path)})
     return result
-
-
-#НП: Отделяем запросы на приложения от обычных вопросов NPCore.
-def requested_program_target(text: str) -> str | None:
-    if not isinstance(text, str) or not 0 < len(text) <= 130:
-        return None
-    phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
-    phrase = re.sub(r"\bпожалуйста\b", "", phrase)
-    phrase = re.sub(r"[.!?]+$", "", phrase).strip()
-    match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?([а-яa-z0-9][а-яa-z0-9 ._-]{0,49})", phrase)
-    return " ".join(match.group(1).split()) if match else None
-
-
-KNOWN_APP_NAMES = frozenset((
-    "google chrome", "гугл хром", "хром", "chrome", "google", "гугл", "firefox",
-    "mozilla firefox", "edge", "microsoft edge", "telegram",
-    "телеграм", "discord", "дискорд", "visual studio code",
-    "vs code", "word", "excel", "paint", "spotify",
-))
-
-
-def program_phrase_needs_configuration(text: str, entries) -> bool:
-    name = requested_program_target(text)
-    if name is None or allowed_program_for_phrase(text, entries) is not None:
-        return False
-    return normalized_program_voice_name(name) in KNOWN_APP_NAMES or name in KNOWN_APP_NAMES or bool(re.search(
-        r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу|приложение)\s+",
-        text.casefold().replace("ё", "е"),
-    ))
-
-
-PROGRAM_VOICE_ALIASES = {
-    "google chrome": ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
-    "telegram": ("telegram", "телеграм"),
-    "microsoft edge": ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
-    "mozilla firefox": ("mozilla firefox", "firefox", "фаерфокс"),
-    "visual studio code": ("visual studio code", "vs code", "вс код"),
-}
-
-
-def normalized_program_voice_name(name: str) -> str:
-    normalized = " ".join(name.casefold().replace("ё", "е").split())
-    for canonical, variants in PROGRAM_VOICE_ALIASES.items():
-        if normalized in variants:
-            return canonical
-    return normalized
 
 
 def allowed_program_for_phrase(text, entries):
@@ -10852,24 +10557,14 @@ def allowed_program_for_phrase(text, entries):
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;?]+", " ", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?(.+)", phrase)
+    match = re.fullmatch(r"(?:открой|запусти)\s+(.+)", phrase)
     if not match:
         return None
     target = match.group(1).strip()
-    matches = []
     for program in normalize_allowed_programs(entries):
-        if (target == program["name"].casefold().replace("ё", "е") or
-                target in program.get("aliases", []) or any(
-                target in variants and program["name"].casefold().replace("ё", "е") in variants
-                for variants in (
-                    ("google chrome", "гугл хром", "хром", "chrome", "google", "гугл"),
-                    ("telegram", "телеграм"),
-                    ("microsoft edge", "майкрософт эдж", "edge", "эдж"),
-                    ("mozilla firefox", "firefox", "фаерфокс"),
-                    ("visual studio code", "vs code", "вс код"),
-                ))):
-            matches.append(program)
-    return matches[0] if len(matches) == 1 else None
+        if target == program["name"].casefold().replace("ё", "е"):
+            return program
+    return None
 
 
 
@@ -10884,12 +10579,10 @@ def allowed_program_focus_for_phrase(text, entries):
     match = re.fullmatch(r"(?:переключись на|перейди в|покажи)\s+(.+)", phrase)
     if not match:
         return None
-    matches = []
     for program in normalize_allowed_programs(entries):
-        if (match.group(1).strip() == program["name"].casefold().replace("ё", "е") or
-                match.group(1).strip() in program.get("aliases", [])):
-            matches.append(program)
-    return matches[0] if len(matches) == 1 else None
+        if match.group(1).strip() == program["name"].casefold().replace("ё", "е"):
+            return program
+    return None
 
 
 def focus_allowed_program_window(program, candidates):
@@ -10930,9 +10623,6 @@ class NicholasAllowedProgramsDialog(QDialog):
         add = QPushButton("Добавить EXE…")
         add.clicked.connect(self.add_program)
         buttons.addWidget(add)
-        aliases_button = QPushButton("Синонимы названия…")
-        aliases_button.clicked.connect(self.edit_aliases)
-        buttons.addWidget(aliases_button)
         remove = QPushButton("Удалить из списка")
         remove.clicked.connect(self.remove_program)
         buttons.addWidget(remove)
@@ -10978,44 +10668,6 @@ class NicholasAllowedProgramsDialog(QDialog):
                             "Недопустимое или уже занятое имя, либо небезопасный путь.")
             return
         self.app._set("allowed_programs", entries + valid)
-        self.refresh_items()
-
-    def edit_aliases(self):
-        item = self.items.currentItem()
-        if item is None:
-            russian_information(self, "Синонимы программы", "Сначала выбери программу.")
-            return
-        selected = item.data(Qt.ItemDataRole.UserRole)
-        entries = normalize_allowed_programs(self.app.state.get("allowed_programs", []))
-        program = next((p for p in entries if p["name"] == selected), None)
-        if program is None:
-            return
-        value, ok = russian_text_input(
-            self, "Синонимы программы",
-            "Введи до 10 синонимов через запятую. Пустое поле удалит все синонимы:",
-            text=", ".join(program.get("aliases", [])))
-        if not ok:
-            return
-        raw = [v.strip() for v in value.split(",") if v.strip()]
-        normalized = [" ".join(v.casefold().replace("ё", "е").split()) for v in raw]
-        if len(raw) > 10 or len(set(normalized)) != len(normalized):
-            russian_warning(self, "Синонимы программы", "Не более 10 уникальных синонимов.")
-            return
-        changed = dict(program)
-        changed["aliases"] = raw
-        parsed = normalize_allowed_programs([changed])
-        if not parsed or parsed[0].get("aliases", []) != normalized:
-            russian_warning(self, "Синонимы программы", "Недопустимая фраза (3–48 букв, цифр или пробелов).")
-            return
-        others = [p for p in entries if p["name"] != selected]
-        for alias in normalized:
-            if (allowed_program_for_phrase("открой " + alias, others) is not None
-                    or allowed_program_focus_for_phrase("покажи " + alias, others) is not None
-                    or parse_windows_pc_command("открой " + alias) is not None):
-                russian_warning(self, "Синонимы программы", "Фраза уже занята другим действием.")
-                return
-        entries = [parsed[0] if p["name"] == selected else p for p in entries]
-        self.app._set("allowed_programs", entries)
         self.refresh_items()
 
     def remove_program(self):
@@ -11146,48 +10798,6 @@ class NicholasOfflineQueueDialog(QDialog):
 
 
 
-class PersistentCheckMenuFilter(QObject):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._pressed_menu = None
-        self._pressed_action = None
-
-    def eventFilter(self, obj, event):
-        if not isinstance(obj, QMenu):
-            return False
-        kind = event.type()
-        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            action = obj.actionAt(event.pos())
-            if (action is not None and action.isEnabled()
-                    and action.isCheckable() and action.menu() is None):
-                self._pressed_menu = obj
-                self._pressed_action = action
-                obj.setActiveAction(action)
-                return True
-            self._pressed_menu = None
-            self._pressed_action = None
-        if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-            if self._pressed_menu is obj:
-                action = self._pressed_action
-                self._pressed_menu = None
-                self._pressed_action = None
-                if (action is not None and action.isEnabled() and action.isCheckable()
-                        and action.menu() is None):
-                    if obj.actionAt(event.pos()) is action:
-                        action.trigger()
-                    return True
-            action = obj.actionAt(event.pos())
-            if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
-                action.trigger()
-                return True
-        if kind == QEvent.Type.KeyPress and event.key() in (
-                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            action = obj.activeAction()
-            if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
-                action.trigger()
-                return True
-        return False
-
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -11200,7 +10810,6 @@ class NicholasApp(QObject):
         self.pet.parent_app = self
         self._quitting = False
         self._github_update_busy = False
-        self._persistent_menu_filter = PersistentCheckMenuFilter(self)
         self.github_update_checked.connect(self._github_update_finished)
         self.watch = LauncherWatch(self)
         self.watch.gone.connect(self.quit)
@@ -11273,183 +10882,6 @@ class NicholasApp(QObject):
             self.wake.pause()
             self.wake.set_status("Выключено")
 
-    def _add_voice_macro(self):
-        name, ok = russian_text_input(None, "Голосовой сценарий",
-            "Название сценария (например, рабочий режим):")
-        if not ok:
-            return
-        name = " ".join(name.casefold().replace("ё", "е").split())
-        if not normalize_voice_aliases({name: "calculator"}) or parse_windows_pc_command(name):
-            russian_warning(None, "Голосовой сценарий", "Недопустимое или занятое название.")
-            return
-        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
-        macros = normalize_voice_macros(self.state.get("voice_macros", {}))
-        if name in aliases or (name not in macros and len(macros) >= 12):
-            russian_warning(None, "Голосовой сценарий", "Название занято или достигнут лимит 12 сценариев.")
-            return
-        options = "\n".join(f"{i}. {label}" for i, label in enumerate(CUSTOM_VOICE_ACTIONS.values(), 1))
-        values, ok = russian_text_input(None, "Действия сценария",
-            "Введи от 1 до 5 номеров через запятую. Порядок сохраняется:\n" + options)
-        if not ok:
-            return
-        parts = [part.strip() for part in values.split(",")]
-        actions = list(CUSTOM_VOICE_ACTIONS)
-        if not 1 <= len(parts) <= 5 or any(not part.isascii() or not part.isdecimal() or not 1 <= int(part) <= len(actions) for part in parts):
-            russian_warning(None, "Голосовой сценарий", "Нужны номера от 1 до 7, максимум пять действий.")
-            return
-        macros[name] = [actions[int(part) - 1] for part in parts]
-        self._set("voice_macros", macros)
-
-    def _remove_voice_macro(self):
-        macros = normalize_voice_macros(self.state.get("voice_macros", {}))
-        if not macros:
-            russian_information(None, "Голосовые сценарии", "Сценариев пока нет.")
-            return
-        ordered = sorted(macros)
-        choices = "\n".join(f"{i}. {name}" for i, name in enumerate(ordered, 1))
-        answer, ok = russian_text_input(None, "Удаление сценария",
-            "Выбери номер сценария:\n" + choices)
-        if not ok or not answer.strip().isascii() or not answer.strip().isdecimal():
-            return
-        index = int(answer.strip()) - 1
-        if not 0 <= index < len(ordered):
-            return
-        if russian_question(None, "Удаление сценария", f"Удалить «{ordered[index]}»?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
-            macros.pop(ordered[index])
-            self._set("voice_macros", macros)
-
-    def _run_voice_macro(self, phrase):
-        normalized = " ".join(phrase.casefold().replace("ё", "е").strip(" ,:;.!?-—").split())
-        steps = normalize_voice_macros(self.state.get("voice_macros", {})).get(normalized)
-        if steps is None:
-            return False
-        results = []
-        for action in steps:
-            try:
-                results.append(execute_windows_pc_command(action))
-            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-                results.append("Сценарий остановлен: " + str(exc)[:120])
-                break
-        self.pet.say("status", force=True, report="; ".join(results)[:300])
-        return True
-
-    def _add_voice_alias(self):
-        phrase, ok = russian_text_input(None, "Своя голосовая фраза",
-            "Произнеси эту фразу после обращения «Николас». Введи короткое уникальное название:")
-        if not ok:
-            return
-        name = " ".join(phrase.casefold().replace("ё", "е").split())
-        if normalize_voice_aliases({name: "calculator"}).get(name) is None:
-            russian_warning(None, "Голосовая фраза", "Используй от 3 до 48 букв, цифр или пробелов.")
-            return
-        if (parse_windows_pc_command(name) is not None or
-                name in normalize_voice_macros(self.state.get("voice_macros", {}))):
-            russian_warning(None, "Голосовая фраза", "Эта фраза уже занята системной командой или сценарием.")
-            return
-        options = "\n".join(f"{i}. {label}" for i, label in enumerate(CUSTOM_VOICE_ACTIONS.values(), 1))
-        selected, ok = russian_text_input(None, "Действие голосовой фразы",
-            "Введи номер разрешённого действия:\n" + options)
-        if not ok or not selected.strip().isdigit():
-            return
-        index = int(selected.strip()) - 1
-        actions = list(CUSTOM_VOICE_ACTIONS)
-        if not 0 <= index < len(actions):
-            russian_warning(None, "Голосовая фраза", "Неизвестный номер действия.")
-            return
-        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
-        if name not in aliases and len(aliases) >= 30:
-            russian_warning(None, "Голосовая фраза", "Можно сохранить не более 30 фраз.")
-            return
-        aliases[name] = actions[index]
-        self._set("voice_aliases", aliases)
-
-    def _edit_voice_alias(self):
-        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
-        if not aliases:
-            russian_information(None, "Синонимы команд", "Сохранённых синонимов пока нет.")
-            return
-        ordered = sorted(aliases)
-        options = "\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
-                            for i, name in enumerate(ordered, 1))
-        selected, ok = russian_text_input(None, "Изменить синоним команды",
-            "Введи номер синонима для редактирования:\n" + options)
-        if not ok or not selected.strip().isascii() or not selected.strip().isdecimal():
-            return
-        index = int(selected.strip()) - 1
-        if not 0 <= index < len(ordered):
-            russian_warning(None, "Синонимы команд", "Неизвестный номер.")
-            return
-        old_name = ordered[index]
-        proposed, ok = russian_text_input(None, "Изменить фразу",
-            "Новая фраза (оставь пустой для сохранения прежней):")
-        if not ok:
-            return
-        new_name = " ".join(proposed.casefold().replace("ё", "е").split()) or old_name
-        if (normalize_voice_aliases({new_name: "calculator"}).get(new_name) is None
-                or (new_name != old_name and
-                    (new_name in aliases or parse_windows_pc_command(new_name) is not None
-                     or new_name in normalize_voice_macros(self.state.get("voice_macros", {}))))):
-            russian_warning(None, "Синонимы команд", "Недопустимая или уже занятая фраза.")
-            return
-        actions = list(CUSTOM_VOICE_ACTIONS)
-        choices = "\n".join(f"{i}. {CUSTOM_VOICE_ACTIONS[action]}"
-                            for i, action in enumerate(actions, 1))
-        answer, ok = russian_text_input(None, "Изменить действие",
-            "Номер нового действия (оставь пустым для сохранения прежнего):\n" + choices)
-        if not ok:
-            return
-        if answer.strip():
-            if not answer.strip().isascii() or not answer.strip().isdecimal():
-                russian_warning(None, "Синонимы команд", "Введи номер действия.")
-                return
-            action_index = int(answer.strip()) - 1
-            if not 0 <= action_index < len(actions):
-                russian_warning(None, "Синонимы команд", "Неизвестный номер действия.")
-                return
-            action = actions[action_index]
-        else:
-            action = aliases[old_name]
-        aliases.pop(old_name)
-        aliases[new_name] = action
-        self._set("voice_aliases", aliases)
-
-    def _remove_voice_alias(self):
-        aliases = normalize_voice_aliases(self.state.get("voice_aliases", {}))
-        if not aliases:
-            russian_information(None, "Голосовые фразы", "Сохранённых фраз пока нет.")
-            return
-        ordered = sorted(aliases)
-        options = "\n".join(f"{i}. {name} — {CUSTOM_VOICE_ACTIONS[aliases[name]]}"
-                             for i, name in enumerate(ordered, 1))
-        selected, ok = russian_text_input(None, "Удаление голосовой фразы",
-            "Введи номер фразы для удаления:\n" + options)
-        if not ok or not selected.strip().isdigit():
-            return
-        index = int(selected.strip()) - 1
-        if not 0 <= index < len(ordered):
-            russian_warning(None, "Голосовые фразы", "Неизвестный номер фразы.")
-            return
-        phrase = ordered[index]
-        answer = russian_question(None, "Удаление голосовой фразы",
-            f"Удалить фразу «{phrase}»?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
-            aliases.pop(phrase)
-            self._set("voice_aliases", aliases)
-
-    def _clear_voice_aliases(self):
-        if not normalize_voice_aliases(self.state.get("voice_aliases", {})):
-            return
-        result = russian_question(None, "Очистка голосовых фраз",
-            "Удалить все свои голосовые фразы? Системные команды останутся.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if result == QMessageBox.StandardButton.Yes:
-            self._set("voice_aliases", {})
-
     def _install_wake(self):
         if self.wake.installing:
             return
@@ -11472,9 +10904,12 @@ class NicholasApp(QObject):
         self.wake._fails += 1
         self.wake.set_status(message)
         log.warning("wake listener attempt %s: %s", self.wake._fails, message)
-        delay = min(300, 15 * 2 ** min(self.wake._fails, 5))
+        if self.wake._fails >= 5:
+            self.wake.failed = True
+            self.wake.set_status("Голосовая активация приостановлена после 5 ошибок. Включи её заново в меню.")
+            return
+        delay = min(300, 15 * 2 ** self.wake._fails)
         self.wake._retry_at = time.monotonic() + delay
-        self.wake.set_status(f"Микрофон временно недоступен. Повторная попытка через {delay} с.")
         QTimer.singleShot(delay * 1000, self.wake.refresh)
 
     def _on_wake_detected(self, wav, phrase):
@@ -11482,43 +10917,16 @@ class NicholasApp(QObject):
             return
         self.wake._reset_failures()
         self.wake.pause()
-        pet = getattr(self, "pet", None)
-        if pet is not None:
-            pet.start("wake_ack", 1.5)
         command = remaining_nicholas_command(phrase)
-        macro_runner = getattr(self, "_run_voice_macro", None)
-        if command and callable(macro_runner) and macro_runner(command):
-            self.wake.resume()
-            return
-        action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
-        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
-            try:
-                result = execute_windows_pc_command(action)
-            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-                self.pet.say("status", force=True,
-                             report="Не удалось выполнить команду: " + str(exc)[:120])
-            else:
-                self.pet.say("status", force=True, report=result)
-            finally:
-                self.wake.resume()
-            return
         self.open_npcore_chat()
         dlg = self._npcore_chat
-        dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
-                           "🎙 Услышал «Николас». Проверяю команду…")
         if (command and not self.rem.connected and
-                (parse_windows_pc_command(command, self.state.get("voice_aliases", {})) or
+                (parse_windows_pc_command(command) or
                  allowed_program_for_phrase(command, self.state.get("allowed_programs", [])))):
             dlg._voice_auto = False
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
-        if not command:
-            return
-        if not self.rem.connected:
-            dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
-            return
-        if not wav:
-            dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
+        if not command or not wav or not self.rem.connected:
             return
         dlg._voice_request = True
         dlg.status.setText("🎙 Услышал «Николас». Обрабатываю команду…")
@@ -11717,20 +11125,6 @@ class NicholasApp(QObject):
         wake_action.toggled.connect(self._toggle_wake)
         wake_status = behavior.addAction("Статус: " + self.wake.status)
         wake_status.setEnabled(False)
-        sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
-        sensitivity_group = QActionGroup(sensitivity_menu)
-        for level, label in (("high", "Высокая"), ("normal", "Обычная"), ("low", "Низкая")):
-            option = sensitivity_menu.addAction(label)
-            option.setCheckable(True)
-            option.setChecked(st.get("mic_sensitivity", "normal") == level)
-            option.triggered.connect(lambda checked=False, value=level: self._set("mic_sensitivity", value))
-            sensitivity_group.addAction(option)
-        behavior.addAction("Добавить голосовой сценарий…", self._add_voice_macro)
-        behavior.addAction("Удалить голосовой сценарий…", self._remove_voice_macro)
-        behavior.addAction("Добавить синоним команды…", self._add_voice_alias)
-        behavior.addAction("Изменить синоним команды…", self._edit_voice_alias)
-        behavior.addAction("Удалить синоним команды…", self._remove_voice_alias)
-        behavior.addAction("Очистить синонимы команд…", self._clear_voice_aliases)
         setup_wake = behavior.addAction("Установить локальную модель…", self._install_wake)
         setup_wake.setEnabled(not self.wake.installing)
         voice_menu = settings.addMenu("Голосовые ответы")
@@ -11857,22 +11251,7 @@ class NicholasApp(QObject):
         m.addSeparator()
         m.addAction("Выход", self.quit_animated)
         self._fit_menu_widths(m)
-        self._install_persistent_menu_filter(m)
         return m
-
-    def _install_persistent_menu_filter(self, root: QMenu) -> None:
-        visited = set()
-        def visit(menu):
-            if id(menu) in visited:
-                return
-            visited.add(id(menu))
-            menu.removeEventFilter(self._persistent_menu_filter)
-            menu.installEventFilter(self._persistent_menu_filter)
-            for action in menu.actions():
-                child = action.menu()
-                if child is not None:
-                    visit(child)
-        visit(root)
 
     def update_from_github(self) -> None:
         if self._github_update_busy:
@@ -12259,7 +11638,7 @@ class NicholasApp(QObject):
     def show_allowed_programs(self) -> None:
         NicholasAllowedProgramsDialog(self).exec()
 
-    def run_allowed_program_command(self, phrase: str, dialog, *, is_voice: bool = False) -> str | None:
+    def run_allowed_program_command(self, phrase: str, dialog) -> str | None:
         entries = self.state.get("allowed_programs", [])
         program = allowed_program_for_phrase(phrase, entries)
         focus_only = False
@@ -12273,7 +11652,7 @@ class NicholasApp(QObject):
             dialog._voice_running = False
         path = Path(program["path"])
         label = program["name"]
-        approved = QMessageBox.StandardButton.Yes if is_voice and not focus_only else russian_question(
+        approved = russian_question(
             dialog, "Переключение окна" if focus_only else "Запуск разрешённой программы",
             (f'Переключиться на окно «{label}»?\n\nФайл: {path}\n\n' if focus_only else
              f'Запустить «{label}»?\n\nФайл: {path}\n\n')
@@ -12310,14 +11689,9 @@ class NicholasApp(QObject):
         dialog.status.setText(message)
         dialog.transcript.appendPlainText("\nНиколас: " + message)
         dialog.edit.clear()
-        if is_voice and not focus_only and message.startswith("Запустил"):
-            hide = getattr(dialog, "hide", None)
-            if callable(hide):
-                QTimer.singleShot(0, hide)
-        else:
-            resume = getattr(dialog, "_resume_voice", None)
-            if callable(resume):
-                resume()
+        resume = getattr(dialog, "_resume_voice", None)
+        if callable(resume):
+            resume()
         return message
 
 
