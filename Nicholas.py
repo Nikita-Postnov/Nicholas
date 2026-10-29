@@ -8610,6 +8610,7 @@ class NicholasWakeListener(QObject):
         self.wake_count = 0
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
+        self.last_recognized_phrase = ""
         self.followup_deadline = 0.0
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
@@ -8702,6 +8703,7 @@ class NicholasWakeListener(QObject):
                     segments.append(str(final.get("text") or ""))
                     words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
+                self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
                 if not contains_nicholas_wake(phrase):
                     #НП: Только безопасная известная команда допускает близкое звучание имени.
                     alias = re.match(r"^\\s*(?:эй[ ,!:.—-]+)?(никола|николай)[ ,!:.—-]+(.+)$",
@@ -10556,6 +10558,7 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Ошибок микрофона подряд", str(getattr(app.wake, "_fails", 0))),
         ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
         ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
+        ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Последнее распознавание", dt.datetime.fromtimestamp(app.wake.last_wake_at).strftime("%H:%M:%S") if getattr(app.wake, "last_wake_at", 0) else "Нет"),
         ("Горячая клавиша", key),
         ("Обновление Nicholas", update_status),
