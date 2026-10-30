@@ -1,0 +1,31 @@
+name: Nicholas persistent wake gesture
+on:
+  push:
+    branches:
+      - main
+      - fix/wake-hand-visible-even-when-laptop-busy-20261030
+    paths:
+      - Nicholas.py
+      - test_nicholas_wake_persistent_gesture.py
+      - .github/workflows/nicholas-wake-persistent.yml
+  pull_request:
+    paths:
+      - Nicholas.py
+      - test_nicholas_wake_persistent_gesture.py
+      - .github/workflows/nicholas-wake-persistent.yml
+jobs:
+  persistent-wake:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Nicholas
+        run: python -m py_compile Nicholas.py
+      - name: Test wake gesture under animation overrides
+        run: python -m unittest -v test_nicholas_wake_persistent_gesture.py
