@@ -33,7 +33,12 @@ def isolated_close():
         "re": re,
         "ntpath": ntpath,
         "IS_WIN": True,
-        "ctypes": SimpleNamespace(windll=SimpleNamespace(user32=u32)),
+        "ctypes": SimpleNamespace(
+            windll=SimpleNamespace(user32=u32),
+            c_void_p=ctypes.c_void_p, c_uint=ctypes.c_uint,
+            c_size_t=ctypes.c_size_t, c_ssize_t=ctypes.c_ssize_t,
+            c_bool=ctypes.c_bool,
+        ),
         "normalize_allowed_programs": lambda programs: programs,
         "available_windows_targets": Mock(return_value=[]),
     }
@@ -98,6 +103,9 @@ class CloseWindowCommandTests(unittest.TestCase):
         self.assertIn("Отправил запрос на закрытие", result)
         self.assertIn("Калькулятор", result)
         self.user32.PostMessageW.assert_called_once_with(34, 0x0010, 0, 0)
+        self.assertEqual(
+            self.user32.PostMessageW.argtypes[0], ctypes.c_void_p
+        )
 
     def test_close_chrome_matches_executable_over_title(self):
         self.env["available_windows_targets"].return_value = [
