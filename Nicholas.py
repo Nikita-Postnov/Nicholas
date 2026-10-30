@@ -9988,7 +9988,7 @@ class NPCoreChatDialog(QDialog):
                     return True
             try:
                 outcome = execute_windows_pc_command(action)
-                focus_builtin = getattr(self.app, "_focus_builtin_after_launch", None)
+                focus_builtin = getattr(getattr(self, "app", None), "_focus_builtin_after_launch", None)
                 if callable(focus_builtin):
                     focus_builtin(action)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -10965,7 +10965,7 @@ def allowed_program_focus_for_phrase(text, entries):
     phrase = re.sub(r"\s+", " ", phrase).strip()
     phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:переключись на|перейди в|покажи окно|покажи|верни|выведи окно|подними окно)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:переключись на|переключиться на|перейди в|покажи окно|покажи|верни|выведи окно|подними окно)\s+(.+)", phrase)
     if not match:
         match = re.fullmatch(r"(?:выведи|подними|перемести|верни)\s+(.+?)\s+на (?:первый|передний) план", phrase)
     if not match:
