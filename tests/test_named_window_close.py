@@ -13,7 +13,10 @@ SOURCE = Path(__file__).resolve().parents[1] / "Nicholas.py"
 
 def isolated_close():
     syntax = ast.parse(SOURCE.read_text(encoding="utf-8-sig"), filename=str(SOURCE))
-    names = {"WINDOW_NAME_ALIASES", "WINDOW_CLOSE_NAME_FORMS"}
+    names = {
+        "WINDOW_NAME_ALIASES", "WINDOW_CLOSE_NAME_FORMS",
+        "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES",
+    }
     methods = {
         "requested_window_close_target",
         "close_visible_window_command",
@@ -107,6 +110,39 @@ class CloseWindowCommandTests(unittest.TestCase):
         self.assertEqual(
             self.user32.PostMessageW.argtypes[0], ctypes.c_void_p
         )
+
+    def test_english_calculator_title_in_windows_store_host(self):
+        self.env["available_windows_targets"].return_value = [
+            (21, "chrome.exe", "Calculator — web app", r"C:\\Chrome\\chrome.exe", "Chrome_WidgetWin_1"),
+            (72, "applicationframehost.exe", "Calculator",
+             r"C:\\Windows\\System32\\ApplicationFrameHost.exe", "ApplicationFrameWindow"),
+        ]
+        result = self.close("Николас, закрой калькулятор.")
+        self.assertIn("Calculator", result)
+        self.user32.PostMessageW.assert_called_once_with(72, 0x0010, 0, 0)
+
+    def test_calculator_without_readable_process_image(self):
+        self.env["available_windows_targets"].return_value = [
+            (74, "", "Calculator", "", "ApplicationFrameWindow"),
+        ]
+        result = self.close("Закрой калькулятор")
+        self.assertIn("Calculator", result)
+        self.user32.PostMessageW.assert_called_once_with(74, 0x0010, 0, 0)
+
+    def test_calculator_modern_app_process(self):
+        self.env["available_windows_targets"].return_value = [
+            (75, "calculatorapp.exe", "Calculator", r"C:\\Program Files\\WindowsApps\\calc.exe", "WinUIDesktopWin32WindowClass"),
+        ]
+        self.close("Закрой калькулятор")
+        self.user32.PostMessageW.assert_called_once_with(75, 0x0010, 0, 0)
+
+    def test_english_calculator_title_in_browser_is_not_selected(self):
+        self.env["available_windows_targets"].return_value = [
+            (65, "chrome.exe", "Calculator", r"C:\\Chrome\\chrome.exe", "Chrome_WidgetWin_1"),
+        ]
+        result = self.close("Закрой калькулятор")
+        self.assertIn("Не нашёл", result)
+        self.user32.PostMessageW.assert_not_called()
 
     def test_notes_application_can_close_but_npcore_notes_cannot(self):
         self.env["available_windows_targets"].return_value = [
