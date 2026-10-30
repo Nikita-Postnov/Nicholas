@@ -15,6 +15,15 @@ def extract_functions(*names):
     if len(nodes) != len(names):
         raise AssertionError("Missing animation functions")
     namespace = {}
+    for name in ("LAPTOP_DOWN_ACTS", "LAPTOP_HUG_ACTS",
+                 "LAPTOP_TUCK_ACTS", "LAPTOP_RIGHT_ACTS"):
+        assignment = next(
+            node for node in TREE.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == name
+                    for target in node.targets)
+        )
+        namespace[name] = ast.literal_eval(assignment.value)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "Nicholas.py", "exec"), namespace)
     return namespace
 
