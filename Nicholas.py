@@ -9625,6 +9625,74 @@ def find_visible_window(target: str, candidates, allowed_programs=()):
     return top[0][1], top[0][3], ""
 
 
+WINDOW_CLOSE_NAME_FORMS = {
+    "калькулятора": "калькулятор",
+    "блокнота": "блокнот",
+    "проводника": "проводник",
+    "браузера": "браузер",
+    "телеграма": "телеграм",
+    "терминала": "терминал",
+    "диспетчера задач": "диспетчер задач",
+    "командной строки": "командная строка",
+    "хрома": "хром",
+    "гугл хрома": "гугл хром",
+    "ноутбукеа": "laptopcare",
+    "ноутбук кеа": "laptopcare",
+}
+
+
+def requested_window_close_target(text: str) -> str | None:
+    if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
+        return None
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?николас\\b\\s*[,!:;.\\-—]*\\s*", "", phrase)
+    phrase = re.sub(r"\\bпожалуйста\\b", " ", phrase)
+    phrase = re.sub(r"[,!:;.\\-—?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\\s+", "", phrase)
+    match = re.fullmatch(
+        r"(?:закрой|закрыть|закрывай|закройте)\\s+"
+        r"(?:(?:окно|приложение|программу)\\s+)?(.+)",
+        phrase,
+    )
+    if not match:
+        return None
+    name = match.group(1).strip()
+    if name in ("окно", "это окно", "текущее окно", "активное окно", "открытое окно"):
+        return None
+    if not 2 <= len(name) <= 65 or re.search(
+        r"\\b(?:задач\\w*|напоминани\\w*|заметк\\w*|списк\\w*|запис\\w*|"
+        r"вкладк\\w*|все|всех|всё|всё подряд|процесс\\w*|служб\\w*)\\b",
+        name,
+    ):
+        return None
+    return WINDOW_CLOSE_NAME_FORMS.get(name, name)
+
+
+def close_visible_window_command(text: str, allowed_programs=()):
+    """Отправляет WM_CLOSE одному найденному окну; процессы не завершаются принудительно."""
+    target = requested_window_close_target(text)
+    if target is None:
+        return None
+    if not IS_WIN:
+        return "Закрытие окон доступно только в Windows"
+    try:
+        hwnd, title, problem = find_visible_window(
+            target, available_windows_targets(), allowed_programs
+        )
+    except (OSError, ValueError) as exc:
+        return "Не удалось получить список окон: " + str(exc)[:140]
+    if hwnd is None:
+        return ("Не нашёл открытое окно «" + target + "»."
+                if problem == "Открытое окно не найдено" else problem)
+    try:
+        if not ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0):
+            return "Windows не разрешила закрыть окно «" + title[:80] + "»"
+    except (OSError, ValueError) as exc:
+        return "Не удалось отправить запрос закрытия: " + str(exc)[:140]
+    return "Отправил запрос на закрытие «" + title[:80] + "»."
+
+
 def focus_visible_window_command(text: str, allowed_programs=()):
     """Обрабатывает локальный запрос. None — не команда переключения."""
     parsed = requested_window_focus_target(text)
@@ -10333,6 +10401,20 @@ class NPCoreChatDialog(QDialog):
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
+                return True
+            close_result = close_visible_window_command(
+                text, self.app.state.get("allowed_programs", []))
+            if close_result is not None:
+                self._task_focus = None
+                if self._voice_running:
+                    self.microphone.stop(cancel=True)
+                    self._voice_running = False
+                self.status.setText(close_result)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                    + "\nНиколас: " + close_result)
+                self.edit.clear()
+                self._resume_voice()
                 return True
             focus_result = focus_visible_window_command(
                 text, self.app.state.get("allowed_programs", []))
@@ -12057,6 +12139,12 @@ class NicholasApp(QObject):
                 self.wake.resume()
             return
         if command:
+            close_result = close_visible_window_command(command, entries)
+            if close_result is not None:
+                if pet is not None:
+                    pet.say("status", force=True, report=close_result)
+                self.wake.resume()
+                return
             focus_result = focus_visible_window_command(command, entries)
             if focus_result is not None:
                 if pet is not None:
@@ -12780,6 +12868,7 @@ class NicholasApp(QObject):
             "• Сделай громче / Сделай тише / Переключи звук\n"
             "• Открой калькулятор / блокнот / проводник / диспетчер задач\n"
             "• Открой командную строку / Переключи на командную строку\n"
+            "• Закрой калькулятор / Закрой окно Chrome / Закрой блокнот\n"
             "• Открой настройки Windows / Покажи рабочий стол\n"
             "• Сверни активное окно / Разверни текущее окно / Восстанови окно\n"
             "• Переключись на браузер / Переключись на VS Code\n"
