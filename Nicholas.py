@@ -9265,6 +9265,59 @@ def available_windows_targets():
     return candidates
 
 
+
+def bring_window_to_foreground(hwnd: int) -> bool:
+    """Восстанавливает и активирует существующее окно без режима always-on-top."""
+    if not IS_WIN or type(hwnd) is not int or hwnd <= 0:
+        return False
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    if not u.IsWindow(hwnd) or not u.IsWindowVisible(hwnd):
+        return False
+    if u.IsIconic(hwnd):
+        u.ShowWindowAsync(hwnd, 9)
+    if u.GetForegroundWindow() == hwnd:
+        return True
+    u.BringWindowToTop(hwnd)
+    u.SetForegroundWindow(hwnd)
+    if u.GetForegroundWindow() == hwnd:
+        return True
+    # Windows может запрещать фокус из другого потока. Используем соединение
+    # потоков ввода только на время активации выбранного пользователем окна.
+    previous = u.GetForegroundWindow()
+    previous_thread = u.GetWindowThreadProcessId(previous, None) if previous else 0
+    target_thread = u.GetWindowThreadProcessId(hwnd, None)
+    own_thread = k.GetCurrentThreadId()
+    attached = []
+    try:
+        for source in (previous_thread, target_thread):
+            if source and source != own_thread and source not in attached:
+                if u.AttachThreadInput(own_thread, source, True):
+                    attached.append(source)
+        u.BringWindowToTop(hwnd)
+        u.SetForegroundWindow(hwnd)
+        return u.GetForegroundWindow() == hwnd
+    finally:
+        for source in reversed(attached):
+            u.AttachThreadInput(own_thread, source, False)
+
+
+def builtin_window_matches(action: str, candidate) -> bool:
+    """Ищет окно стандартной Windows-программы по имени процесса."""
+    if len(candidate) < 3:
+        return False
+    hwnd, executable, title = candidate[:3]
+    if type(hwnd) is not int or hwnd <= 0 or not isinstance(executable, str) or not title:
+        return False
+    names = {
+        "calculator": ("calculatorapp.exe", "calculator.exe", "calc.exe"),
+        "notepad": ("notepad.exe",),
+        "explorer": ("explorer.exe",),
+        "taskmgr": ("taskmgr.exe",),
+    }
+    return executable.casefold() in names.get(action, ())
+
+
 def execute_windows_pc_command(action: str) -> str:
     """Только фиксированные WinAPI-команды; произвольный код или shell не выполняются."""
     if action not in WINDOWS_PC_TITLES:
@@ -9899,6 +9952,9 @@ class NPCoreChatDialog(QDialog):
                     return True
             try:
                 outcome = execute_windows_pc_command(action)
+                focus_builtin = getattr(self.app, "_focus_builtin_after_launch", None)
+                if callable(focus_builtin):
+                    focus_builtin(action)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
                 self.status.setText("Ошибка локальной команды: " + str(exc)[:220])
                 self.transcript.appendPlainText("\nНиколас: Не удалось выполнить: " + str(exc)[:280])
@@ -10873,7 +10929,11 @@ def allowed_program_focus_for_phrase(text, entries):
     phrase = re.sub(r"\s+", " ", phrase).strip()
     phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:переключись на|перейди в|покажи)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:переключись на|перейди в|покажи|верни|выведи на передний план|подними на передний план|выведи окно|подними окно)\s+(.+)", phrase)
+    if not match:
+        match = re.fullmatch(r"выведи\s+(.+?)\s+на передний план", phrase)
+    if not match:
+        match = re.fullmatch(r"подними\s+(.+?)\s+на передний план", phrase)
     if not match:
         return None
     matches = []
@@ -11491,20 +11551,36 @@ class NicholasApp(QObject):
                              report="Не удалось выполнить команду: " + str(exc)[:120])
             else:
                 self.pet.say("status", force=True, report=result)
+                self._focus_builtin_after_launch(action)
             finally:
                 self.wake.resume()
             return
-        program = allowed_program_for_phrase(command, self.state.get("allowed_programs", [])) if command else None
+        entries = self.state.get("allowed_programs", [])
+        program = allowed_program_for_phrase(command, entries) if command else None
+        focus_only = False
+        if program is None and command:
+            program = allowed_program_focus_for_phrase(command, entries)
+            focus_only = program is not None
         if program is not None:
             path = Path(program["path"])
             try:
-                if not IS_WIN or not path.is_file() or path.is_symlink():
-                    raise OSError("Программа отсутствует либо путь больше не разрешён")
-                subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
-                                 close_fds=True, creationflags=CREATE_NO_WINDOW)
-                message = f'Запустил «{program["name"]}».'
-            except OSError as exc:
-                message = "Не удалось запустить программу: " + str(exc)[:200]
+                if focus_only:
+                    hwnd = focus_allowed_program_window(program, available_windows_targets())
+                    if hwnd is None:
+                        raise OSError("Открытое окно программы не найдено")
+                    if not bring_window_to_foreground(hwnd):
+                        raise OSError("Windows не разрешила вывести окно на передний план")
+                    message = f'Вывел «{program["name"]}» на передний план.'
+                else:
+                    if not IS_WIN or not path.is_file() or path.is_symlink():
+                        raise OSError("Программа отсутствует либо путь больше не разрешён")
+                    subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                                     close_fds=True, creationflags=CREATE_NO_WINDOW)
+                    self._focus_after_launch(program)
+                    message = f'Запустил «{program["name"]}».'
+            except (OSError, RuntimeError) as exc:
+                message = "Не удалось переключить окно: " + str(exc)[:200] if focus_only else (
+                    "Не удалось запустить программу: " + str(exc)[:200])
             try:
                 if pet is not None:
                     pet.say("status", force=True, report=message)
@@ -12272,6 +12348,42 @@ class NicholasApp(QObject):
     def show_allowed_programs(self) -> None:
         NicholasAllowedProgramsDialog(self).exec()
 
+    def _focus_window_when_ready(self, predicate, *, attempts=24) -> None:
+        if not IS_WIN:
+            return
+
+        def retry(remaining: int) -> None:
+            if self._quitting:
+                return
+            try:
+                candidates = available_windows_targets()
+                for candidate in candidates:
+                    if predicate(candidate):
+                        if bring_window_to_foreground(candidate[0]):
+                            return
+            except (OSError, ValueError, AttributeError):
+                pass
+            if remaining > 1:
+                QTimer.singleShot(250, lambda: retry(remaining - 1))
+        QTimer.singleShot(250, lambda: retry(attempts))
+
+    def _focus_after_launch(self, program) -> None:
+        if not isinstance(program, dict):
+            return
+        path = program.get("path")
+        if not isinstance(path, str):
+            return
+        target = ntpath.normcase(path)
+        self._focus_window_when_ready(
+            lambda candidate: (len(candidate) == 4
+                and isinstance(candidate[3], str)
+                and ntpath.normcase(candidate[3]) == target))
+
+    def _focus_builtin_after_launch(self, action: str) -> None:
+        if action in ("calculator", "notepad", "explorer", "taskmgr"):
+            self._focus_window_when_ready(
+                lambda candidate: builtin_window_matches(action, candidate))
+
     def run_allowed_program_command(self, phrase: str, dialog, *, is_voice: bool = False) -> str | None:
         entries = self.state.get("allowed_programs", [])
         program = allowed_program_for_phrase(phrase, entries)
@@ -12286,7 +12398,7 @@ class NicholasApp(QObject):
             dialog._voice_running = False
         path = Path(program["path"])
         label = program["name"]
-        approved = QMessageBox.StandardButton.Yes if is_voice and not focus_only else russian_question(
+        approved = QMessageBox.StandardButton.Yes if is_voice else russian_question(
             dialog, "Переключение окна" if focus_only else "Запуск разрешённой программы",
             (f'Переключиться на окно «{label}»?\n\nФайл: {path}\n\n' if focus_only else
              f'Запустить «{label}»?\n\nФайл: {path}\n\n')
@@ -12302,10 +12414,7 @@ class NicholasApp(QObject):
                 hwnd = focus_allowed_program_window(program, available_windows_targets())
                 if hwnd is None:
                     raise OSError("Открытое окно разрешённой программы не найдено")
-                user32 = ctypes.windll.user32
-                if user32.IsIconic(hwnd):
-                    user32.ShowWindow(hwnd, 9)
-                if not user32.SetForegroundWindow(hwnd):
+                if not bring_window_to_foreground(hwnd):
                     raise OSError("Windows не разрешила переключение на окно")
                 message = f'Переключился на «{label}».'
             except (OSError, RuntimeError) as exc:
@@ -12316,6 +12425,9 @@ class NicholasApp(QObject):
                     raise OSError("Программа отсутствует либо путь больше не разрешён")
                 subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
                                  close_fds=True, creationflags=CREATE_NO_WINDOW)
+                focus = getattr(self, "_focus_after_launch", None)
+                if callable(focus):
+                    focus(program)
                 message = f'Запустил «{label}».'
             except OSError as exc:
                 message = "Не удалось запустить программу: " + str(exc)[:200]
