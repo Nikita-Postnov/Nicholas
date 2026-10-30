@@ -73,7 +73,7 @@ try:
                                QPolygonF, QTransform)
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (QApplication, QDialog, QGridLayout, QHBoxLayout, QInputDialog,
-                                   QCheckBox, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSystemTrayIcon,
+                                   QCheckBox, QFileDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSystemTrayIcon,
                                    QVBoxLayout, QWidget)
 except ImportError:
     _py = os.path.join(os.path.dirname(sys.executable), "python.exe")
@@ -166,6 +166,95 @@ def fetch_nicholas_update_via_npcore() -> bytes:
         return content
     except (ValueError, KeyError, UnicodeError, TypeError, SyntaxError) as exc:
         raise RuntimeError("Сервер вернул некорректный Nicholas.py: " + str(exc)) from exc
+
+
+NICHOLAS_GITHUB_RELEASE_URL = (
+    "https://api.github.com/repos/Nikita-Postnov/Nicholas/contents/Nicholas.py?ref=main"
+)
+
+
+def github_update_token_file() -> Path:
+    return DATA_DIR / "github_update_token.json"
+
+
+def load_nicholas_github_token() -> str:
+    if not IS_WIN:
+        return ""
+    try:
+        data = json.loads(github_update_token_file().read_text(encoding="utf-8"))
+        payload = base64.b64decode(data["token_dpapi"], validate=True)
+        return _dpapi(payload, False).decode("utf-8").strip()
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+        return ""
+
+
+def save_nicholas_github_token(token: str) -> None:
+    if not IS_WIN:
+        return
+    token = (token or "").strip()
+    if not token:
+        raise ValueError("Пустой токен GitHub")
+    payload = base64.b64encode(_dpapi(token.encode("utf-8"), True)).decode("ascii")
+    target = github_update_token_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps({"token_dpapi": payload}), encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def clear_nicholas_github_token() -> None:
+    try:
+        github_update_token_file().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def fetch_nicholas_update_via_github(token: str) -> bytes:
+    """Только фиксированный приватный репозиторий; токен отправляется исключительно GitHub."""
+    if not isinstance(token, str) or not token.strip() or "\n" in token or "\r" in token:
+        raise ValueError("Некорректный токен GitHub")
+    request = urllib.request.Request(
+        NICHOLAS_GITHUB_RELEASE_URL,
+        headers={
+            "Authorization": "Bearer " + token.strip(),
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "NPCore-Nicholas-Updater",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=25) as response:
+            raw = response.read(2_000_001)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403, 404):
+            raise PermissionError(
+                "GitHub не разрешил чтение приватного Nicholas. "
+                "Нужен fine-grained токен с Contents: Read для Nikita-Postnov/Nicholas."
+            ) from exc
+        raise RuntimeError(f"GitHub вернул HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        raise RuntimeError("Не удалось связаться с GitHub для резервного обновления.") from exc
+    try:
+        if len(raw) > 2_000_000:
+            raise ValueError("ответ слишком большой")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("type") != "file" or data.get("name") != "Nicholas.py":
+            raise ValueError("неожиданный файл")
+        if data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+            raise ValueError("неожиданный формат содержимого")
+        content = base64.b64decode(data["content"], validate=False)
+        blob_sha = hashlib.sha1(
+            b"blob " + str(len(content)).encode("ascii") + b"\0" + content
+        ).hexdigest()
+        if not isinstance(data.get("sha"), str) or blob_sha != data["sha"]:
+            raise ValueError("контрольная сумма GitHub не совпадает")
+        validate_nicholas_source(content)
+        return content
+    except (ValueError, UnicodeError, TypeError, SyntaxError, KeyError) as exc:
+        raise RuntimeError("GitHub вернул некорректный Nicholas.py: " + str(exc)) from exc
 
 
 
@@ -12012,14 +12101,61 @@ class NicholasApp(QObject):
                                   QSystemTrayIcon.MessageIcon.Information, 3500)
         threading.Thread(target=self._github_update_worker, daemon=True).start()
 
-    def _github_update_worker(self) -> None:
+    def _github_update_worker(self, supplied_github_token: str = "") -> None:
         try:
-            self.github_update_checked.emit(fetch_nicholas_update_via_npcore(), "")
+            try:
+                content = fetch_nicholas_update_via_npcore()
+            except Exception as npcore_exc:
+                token = supplied_github_token or load_nicholas_github_token()
+                if not token:
+                    self.github_update_checked.emit(
+                        None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
+                    return
+                try:
+                    content = fetch_nicholas_update_via_github(token)
+                except PermissionError as exc:
+                    clear_nicholas_github_token()
+                    if not supplied_github_token:
+                        self.github_update_checked.emit(
+                            None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
+                        return
+                    raise RuntimeError(str(exc)) from exc
+                if supplied_github_token:
+                    try:
+                        save_nicholas_github_token(token)
+                    except (OSError, ValueError) as exc:
+                        log.warning("GitHub token storage unavailable: %s", type(exc).__name__)
+            self.github_update_checked.emit(content, "")
         except Exception as exc:
             self.github_update_checked.emit(None, str(exc))
 
     def _github_update_finished(self, content: bytes | None, error: str) -> None:
         self._github_update_busy = False
+        if error.startswith("GITHUB_TOKEN_REQUIRED:"):
+            reason = error.partition(":")[2]
+            if not ask_russian_confirmation(
+                None, "Обновление Николаса",
+                reason + "\n\nСервер NPCore недоступен. "
+                "Попробовать прямое обновление приватного Nicholas с GitHub?\n"
+                "Потребуется токен с доступом Contents: Read только к Nicholas.",
+            ):
+                return
+            dialog = QInputDialog()
+            dialog.setWindowTitle("Николас · доступ к GitHub")
+            dialog.setLabelText(
+                "Токен GitHub для приватного Nikita-Postnov/Nicholas:\n"
+                "После успешной проверки он сохранится зашифрованным для текущего пользователя Windows.")
+            dialog.setTextEchoMode(QLineEdit.EchoMode.Password)
+            dialog.setOkButtonText("ОК")
+            dialog.setCancelButtonText("Отмена")
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            token = dialog.textValue().strip()
+            if not token:
+                return
+            self._github_update_busy = True
+            threading.Thread(target=self._github_update_worker, args=(token,), daemon=True).start()
+            return
         if error:
             russian_warning(None, "Обновление Николаса", error)
             return
