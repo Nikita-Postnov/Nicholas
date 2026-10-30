@@ -12103,28 +12103,28 @@ class NicholasApp(QObject):
 
     def _github_update_worker(self, supplied_github_token: str = "") -> None:
         try:
-            try:
-                content = fetch_nicholas_update_via_npcore()
-            except Exception as npcore_exc:
-                token = supplied_github_token or load_nicholas_github_token()
-                if not token:
-                    self.github_update_checked.emit(
-                        None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
-                    return
+            if supplied_github_token:
+                content = fetch_nicholas_update_via_github(supplied_github_token)
                 try:
-                    content = fetch_nicholas_update_via_github(token)
-                except PermissionError as exc:
-                    clear_nicholas_github_token()
-                    if not supplied_github_token:
+                    save_nicholas_github_token(supplied_github_token)
+                except (OSError, ValueError) as exc:
+                    log.warning("GitHub token storage unavailable: %s", type(exc).__name__)
+            else:
+                try:
+                    content = fetch_nicholas_update_via_npcore()
+                except Exception as npcore_exc:
+                    token = load_nicholas_github_token()
+                    if not token:
                         self.github_update_checked.emit(
                             None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
                         return
-                    raise RuntimeError(str(exc)) from exc
-                if supplied_github_token:
                     try:
-                        save_nicholas_github_token(token)
-                    except (OSError, ValueError) as exc:
-                        log.warning("GitHub token storage unavailable: %s", type(exc).__name__)
+                        content = fetch_nicholas_update_via_github(token)
+                    except PermissionError as exc:
+                        clear_nicholas_github_token()
+                        self.github_update_checked.emit(
+                            None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
+                        return
             self.github_update_checked.emit(content, "")
         except Exception as exc:
             self.github_update_checked.emit(None, str(exc))
