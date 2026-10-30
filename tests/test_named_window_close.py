@@ -1,0 +1,146 @@
+import ast
+import ctypes
+import ntpath
+import re
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+
+SOURCE = Path(__file__).resolve().parents[1] / "Nicholas.py"
+
+
+def isolated_close():
+    syntax = ast.parse(SOURCE.read_text(encoding="utf-8-sig"), filename=str(SOURCE))
+    names = {"WINDOW_NAME_ALIASES", "WINDOW_CLOSE_NAME_FORMS"}
+    methods = {
+        "requested_window_close_target",
+        "close_visible_window_command",
+        "find_visible_window",
+    }
+    declarations = []
+    for node in syntax.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in names
+            for target in node.targets
+        ):
+            declarations.append(node)
+        if isinstance(node, ast.FunctionDef) and node.name in methods:
+            declarations.append(node)
+    u32 = SimpleNamespace(PostMessageW=Mock(return_value=1))
+    namespace = {
+        "re": re,
+        "ntpath": ntpath,
+        "IS_WIN": True,
+        "ctypes": SimpleNamespace(windll=SimpleNamespace(user32=u32)),
+        "normalize_allowed_programs": lambda programs: programs,
+        "available_windows_targets": Mock(return_value=[]),
+    }
+    module = ast.fix_missing_locations(ast.Module(body=declarations, type_ignores=[]))
+    exec(compile(module, str(SOURCE), "exec"), namespace)
+    return namespace, u32
+
+
+class CloseWindowCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.env, self.user32 = isolated_close()
+        self.parse = self.env["requested_window_close_target"]
+        self.close = self.env["close_visible_window_command"]
+
+    def test_calculator_direct_and_polite_forms(self):
+        for phrase in (
+            "Закрой калькулятор.",
+            "Николас, закрой калькулятор",
+            "Николас, пожалуйста, закрой калькулятор!",
+            "Закрой окно калькулятора",
+            "Закрыть калькулятор",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.parse(phrase), "калькулятор")
+
+    def test_aliases_and_arbitrary_application_names(self):
+        examples = {
+            "Закрой Chrome": "chrome",
+            "Закрой окно Хрома": "хром",
+            "Закрой блокнот": "блокнот",
+            "Закрой окно Telegram": "telegram",
+            "Закрой окно гугл хрома": "гугл хром",
+            "Закрой приложение Choice": "choice",
+            "Закрой окно Бухгалтерия предприятия": "бухгалтерия предприятия",
+        }
+        for text, expected in examples.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), expected)
+
+    def test_does_not_intercept_record_deletion_or_active_window(self):
+        for phrase in (
+            "Закрой задачу номер два",
+            "Закрой мои заметки",
+            "Закрой напоминание",
+            "Закрой список покупок",
+            "Закрой текущую вкладку",
+            "Закрой все окна",
+            "Закрой окно",
+            "Закрой активное окно",
+            "Расскажи, как закрыть калькулятор",
+            "Закрой калькулятор и открой браузер",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(self.parse(phrase))
+
+    def test_calculator_posts_wm_close_to_matching_window_only(self):
+        self.env["available_windows_targets"].return_value = [
+            (12, "chrome.exe", "Статья про калькулятор", "C:\\chrome.exe"),
+            (34, "applicationframehost.exe", "Калькулятор", "C:\\Windows\\ApplicationFrameHost.exe"),
+        ]
+        result = self.close("Закрой калькулятор.")
+        self.assertIn("Отправил запрос на закрытие", result)
+        self.assertIn("Калькулятор", result)
+        self.user32.PostMessageW.assert_called_once_with(34, 0x0010, 0, 0)
+
+    def test_close_chrome_matches_executable_over_title(self):
+        self.env["available_windows_targets"].return_value = [
+            (14, "other.exe", "Chrome обзор", "C:\\other.exe"),
+            (42, "chrome.exe", "Главная", "C:\\chrome.exe"),
+        ]
+        self.close("Закрой Chrome")
+        self.user32.PostMessageW.assert_called_once_with(42, 0x0010, 0, 0)
+
+    def test_ambiguous_matches_do_not_close_any_window(self):
+        self.env["available_windows_targets"].return_value = [
+            (21, "excel.exe", "Отчёт 2026", "C:\\excel.exe"),
+            (22, "browser.exe", "Отчёт системы", "C:\\browser.exe"),
+        ]
+        result = self.close("Закрой отчёт")
+        self.assertIn("несколько", result)
+        self.user32.PostMessageW.assert_not_called()
+
+    def test_missing_target_does_not_touch_windows(self):
+        self.env["available_windows_targets"].return_value = []
+        result = self.close("Закрой калькулятор")
+        self.assertIn("Не нашёл", result)
+        self.user32.PostMessageW.assert_not_called()
+
+    def test_os_rejects_close(self):
+        self.user32.PostMessageW.return_value = 0
+        self.env["available_windows_targets"].return_value = [
+            (123, "calc.exe", "Калькулятор", "C:\\Windows\\calc.exe"),
+        ]
+        result = self.close("Закрой калькулятор")
+        self.assertIn("Windows не разрешила", result)
+
+    def test_npcore_and_voice_paths_invoke_local_close(self):
+        source = SOURCE.read_text(encoding="utf-8-sig")
+        tree = ast.parse(source, filename=str(SOURCE))
+        dialog = next(x for x in tree.body if isinstance(x, ast.ClassDef) and x.name == "NPCoreChatDialog")
+        handle = next(x for x in dialog.body if isinstance(x, ast.FunctionDef) and x.name == "_handle_pc_command")
+        app = next(x for x in tree.body if isinstance(x, ast.ClassDef) and x.name == "NicholasApp")
+        wake = next(x for x in app.body if isinstance(x, ast.FunctionDef) and x.name == "_on_wake_detected")
+        self.assertIn("close_visible_window_command", ast.unparse(handle))
+        self.assertIn("close_visible_window_command", ast.unparse(wake))
+        self.assertNotIn("TerminateProcess", ast.unparse(handle) + ast.unparse(wake))
+
+
+if __name__ == "__main__":
+    unittest.main()
