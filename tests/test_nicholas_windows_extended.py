@@ -74,6 +74,8 @@ class WindowCommandTests(unittest.TestCase):
         ns.update({
             "IS_WIN": True, "subprocess": SimpleNamespace(run=shell, Popen=shell),
             "available_windows_targets": available,
+            "bring_window_to_foreground": lambda hwnd: user32.SetForegroundWindow(hwnd),
+            "builtin_window_matches": lambda action, item: False,
             "ctypes": SimpleNamespace(windll=SimpleNamespace(user32=user32)),
             "os": SimpleNamespace(startfile=Mock(side_effect=AssertionError("no shells"))),
             "CREATE_NO_WINDOW": 0x08000000,
