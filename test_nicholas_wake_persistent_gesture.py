@@ -78,7 +78,9 @@ def pose(laptop="hand_l"):
 class NicholasWakePersistentGestureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.start, cls.finish = load_methods()
+        start, finish = load_methods()
+        cls.start = staticmethod(start)
+        cls.finish = staticmethod(finish)
 
     def test_gesture_starts_on_wake_event_and_survives_busy_idle_frames(self):
         pet = FakePet()
