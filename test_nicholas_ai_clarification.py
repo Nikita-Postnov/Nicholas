@@ -91,6 +91,7 @@ class NicholasClarificationTests(unittest.TestCase):
             "is_npcore_task_followup": lambda text, focus: False,
             "looks_like_windows_intent": lambda text: False,
         })
+        dialog._handle_pc_command = lambda *args, **kwargs: False
         handler(dialog, {
             "ok": True, "text": "Запиши про завтра",
             "action": {
