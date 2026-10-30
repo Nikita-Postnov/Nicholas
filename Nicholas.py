@@ -6389,10 +6389,6 @@ class Pet(QWidget):
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
             pose.eyes, pose.mouth = "happy", "grin"
-        elif a == "wake_ack":
-            pose.hands = (L, wake_ack_hand(t, self.act_dur))
-            pose.look = (0.0, 0.0)
-            pose.eyes, pose.brows, pose.mouth = "open", "raised", "smile"
         elif a == "happy":
             pose.eyes, pose.mouth = "happy", "grin"
             pose.blush = max(0.0, 1 - t / 2)
@@ -6734,6 +6730,10 @@ class Pet(QWidget):
 
     def _finish_hands(self, pose: Pose, a: str, now: float) -> None:
         """Формы кистей, жесты в разговоре, микродвижение и пружинный переход к цели."""
+        if a == "wake_ack":
+            pose.hands = (pose.hands[0], wake_ack_hand(now - self.act_t0, self.act_dur))
+            pose.look = (0.0, 0.0)
+            pose.eyes, pose.brows, pose.mouth = "open", "raised", "smile"
         if a not in ("dance", "report") and pose.hand_shape == ("rest", "rest"):
             sh = HAND_SHAPES.get(a, (None, None))
             pose.hand_shape = (sh[0] or "rest", sh[1] or "rest")
