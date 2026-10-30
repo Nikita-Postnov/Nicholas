@@ -3730,7 +3730,7 @@ class WindowWorld:
 ACT_DUR = {
     "idle": (2.5, 6.0), "walk": (99, 99), "work_sit": (25, 70), "work_stand": (8, 16), "coffee": (4.6, 4.6),
     "glasses": (1.8, 1.8), "watch": (2.2, 2.2), "think": (3.0, 5.0), "present": (6.0, 6.0),
-    "stretch": (3.5, 3.5), "yawn": (2.2, 2.2), "whistle": (4.0, 6.0), "wave": (2.4, 2.4),
+    "stretch": (3.5, 3.5), "yawn": (2.2, 2.2), "whistle": (4.0, 6.0), "wave": (2.4, 2.4), "wake_ack": (2.4, 2.4),
     "hot": (7.0, 7.0), "worried": (4.0, 4.0), "jump": (1.6, 1.6), "shrug": (2.2, 2.2),
     "angry": (2.2, 2.2), "land": (1.3, 1.3), "wake": (2.6, 2.6), "happy": (2.0, 2.0),
     "newspaper": (10.0, 16.0), "phone": (8.0, 12.0), "nap_desk": (25.0, 45.0), "sit_edge": (10.0, 25.0),
@@ -3771,7 +3771,7 @@ TALK_GESTURE = {
 STARTLE_ACTS = {"idle", "whistle", "think", "watch", "glasses", "beard", "cross", "drum", "breathe", "work_stand"}
 GAZE_FREE_ACTS = {"idle", "whistle", "think", "cross", "drum", "beard", "sit_edge", "lean", "watch", "breathe"}
 URGENT_ACTS = {"fall", "oops", "dangle", "land", "crash", "dance", "jump", "caught", "stumble", "parachute",
-               "wake", "knuckles"}
+               "wake", "knuckles", "wake_ack"}
 SEAT_TIME = 0.5            # сесть / встать, с
 TURN_TIME = 0.24           # повернуться из профиля в анфас и обратно, с
 LAP_SPOTS = {"hand_l", "hand_r", "ground", "open", "show", "tuck", "hug"}
@@ -3794,10 +3794,25 @@ HAND_STIFF = {"dance": 48.0, "fall": 34.0, "dangle": 26.0, "wave": 30.0, "hot": 
               "work_sit": 40.0, "work_stand": 40.0, "rub": 46.0, "tie": 34.0, "scratch": 36.0, "angry": 30.0,
               "caught": 30.0, "jump": 28.0, "snap": 40.0, "high_five": 44.0, "high_five_offer": 22.0,
               "handshake": 34.0, "handshake_offer": 18.0, "point_cursor": 22.0, "point_cursor_l": 22.0,
-              "startle": 40.0, "umbrella_shake": 36.0, "brush": 32.0, "fan": 30.0}
+              "startle": 40.0, "umbrella_shake": 36.0, "brush": 32.0, "fan": 30.0, "wake_ack": 25.0}
 HAND_RELAXED = {"idle", "whistle", "happy", "think", "watch", "phone", "coffee", "remind", "sit_edge", "sleep",
                 "lean", "tie", "scratch", "beard", "cross"}
 SPEECH_MULT = {"short": 0.7, "normal": 1.0, "long": 1.6}
+
+
+def nicholas_listening_pose(pose: Pose, elapsed: float, duration: float) -> None:
+    rise = _smooth(max(0.0, min(1.0, elapsed / 0.32)))
+    lower = _smooth(max(0.0, min(1.0, (duration - elapsed) / 0.42)))
+    strength = rise * lower
+    pose.hands = ((-23.5, -49.0),
+                  (23.5 + 12.5 * strength, -49.0 - 73.0 * strength))
+    pose.hand_shape = ("rest", "palm" if strength > 0.25 else "open")
+    pose.laptop = "hand_l"
+    pose.look = (0.0, -0.15)
+    pose.eyes = "open"
+    pose.brows = "raised"
+    pose.mouth = "smile"
+    pose.head_tilt = -2.5 * strength
 
 
 def speech_duration(text: str, how: str = "normal") -> float:
@@ -4091,7 +4106,7 @@ LAPTOP_HUG_ACTS = {"cross"}
 LAPTOP_RIGHT_ACTS = {"watch", "point_cursor_l"}
 # реакции и физика не ждут, пока он уложит ноутбук; сидячие занятия кладут его уже сидя
 LAP_WAIT_EXEMPT = {"crash", "recover", "land", "stumble", "lean", "dizzy", "caught", "chase", "fall", "oops",
-                   "dangle", "parachute", "leap", "crouch", "wake", "jump"}
+                   "dangle", "parachute", "leap", "crouch", "wake", "jump", "wake_ack"}
 SIT_ACTS = {"sleep", "dizzy", "sit_edge", "nap_desk", "work_sit"}
 LAP_DROP_ACTS = {"crash", "land", "stumble", "dizzy", "fall", "oops", "caught"}
 
@@ -6376,6 +6391,8 @@ class Pet(QWidget):
             pose.mouth, pose.eyes = "o", "happy"
             pose.bob += math.sin(now * 6) * 0.8
             fx.append("notes")
+        elif a == "wake_ack":
+            nicholas_listening_pose(pose, t, self.act_dur)
         elif a == "wave":
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
@@ -11683,7 +11700,7 @@ class NicholasApp(QObject):
         self.wake.pause()
         pet = getattr(self, "pet", None)
         if pet is not None:
-            pet.start("wake_ack", 1.5)
+            pet.start("wake_ack", 2.4)
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
