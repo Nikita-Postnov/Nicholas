@@ -9272,6 +9272,17 @@ def bring_window_to_foreground(hwnd: int) -> bool:
         return False
     u = ctypes.windll.user32
     k = ctypes.windll.kernel32
+    vp = ctypes.c_void_p
+    u.IsWindow.argtypes = [vp]
+    u.IsWindowVisible.argtypes = [vp]
+    u.IsIconic.argtypes = [vp]
+    u.ShowWindowAsync.argtypes = [vp, ctypes.c_int]
+    u.BringWindowToTop.argtypes = [vp]
+    u.SetForegroundWindow.argtypes = [vp]
+    u.GetForegroundWindow.restype = vp
+    u.GetWindowThreadProcessId.argtypes = [vp, ctypes.POINTER(ctypes.c_uint32)]
+    u.GetWindowThreadProcessId.restype = ctypes.c_uint32
+    u.AttachThreadInput.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
     if not u.IsWindow(hwnd) or not u.IsWindowVisible(hwnd):
         return False
     if u.IsIconic(hwnd):
@@ -10929,11 +10940,11 @@ def allowed_program_focus_for_phrase(text, entries):
     phrase = re.sub(r"\s+", " ", phrase).strip()
     phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:переключись на|перейди в|покажи|верни|выведи на передний план|подними на передний план|выведи окно|подними окно)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:переключись на|перейди в|покажи|покажи окно|верни|выведи окно|подними окно)\s+(.+)", phrase)
     if not match:
-        match = re.fullmatch(r"выведи\s+(.+?)\s+на передний план", phrase)
+        match = re.fullmatch(r"(?:выведи|подними|перемести|верни)\s+(.+?)\s+на (?:первый|передний) план", phrase)
     if not match:
-        match = re.fullmatch(r"подними\s+(.+?)\s+на передний план", phrase)
+        match = re.fullmatch(r"(?:выведи|подними)\s+на (?:первый|передний) план\s+(.+)", phrase)
     if not match:
         return None
     matches = []
