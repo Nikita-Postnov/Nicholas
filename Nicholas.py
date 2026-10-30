@@ -9166,6 +9166,12 @@ WINDOWS_PC_PHRASES = {
         "открой диспетчер задач", "запусти диспетчер задач",
         "покажи диспетчер задач", "открой диспетчер процессов",
     ),
+    "terminal": (
+        "открой командную строку", "запусти командную строку",
+        "открыть командную строку", "запустить командную строку",
+        "открой cmd", "запусти cmd", "открой консоль",
+        "открой терминал", "запусти терминал",
+    ),
     "desktop": (
         "покажи рабочий стол", "сверни все окна",
         "сверни окна", "отобрази рабочий стол",
@@ -9220,6 +9226,15 @@ WINDOWS_PC_PHRASES = {
         "выведи диспетчер задач на первый план", "подними диспетчер задач на передний план",
         "переключись на диспетчер задач", "верни окно диспетчера задач",
     ),
+    "focus_terminal": (
+        "переключи на командную строку", "переключись на командную строку",
+        "переключись в командную строку", "перейди в командную строку",
+        "покажи командную строку", "верни командную строку",
+        "переключи на терминал", "переключись на терминал",
+        "переключись в терминал", "покажи терминал",
+        "переключись на cmd", "переключи на cmd",
+        "выведи терминал на первый план", "верни окно командной строки",
+    ),
     "media_play_pause": (
         "поставь музыку на паузу", "поставь воспроизведение на паузу",
         "продолжи воспроизведение", "возобнови воспроизведение",
@@ -9256,6 +9271,7 @@ WINDOWS_PC_TITLES = {
     "notepad": "Открыл блокнот",
     "explorer": "Открыл проводник",
     "taskmgr": "Открыл диспетчер задач",
+    "terminal": "Открыл командную строку",
     "desktop": "Показал рабочий стол",
     "settings": "Открыл настройки Windows",
     "window_minimize": "Свернул окно приложения",
@@ -9268,6 +9284,7 @@ WINDOWS_PC_TITLES = {
     "focus_notepad": "Вывел блокнот на передний план",
     "focus_explorer": "Вывел проводник на передний план",
     "focus_taskmgr": "Вывел диспетчер задач на передний план",
+    "focus_terminal": "Переключился на окно терминала",
     "media_play_pause": "Переключил паузу воспроизведения",
     "media_next": "Переключил на следующий трек",
     "media_previous": "Переключил на предыдущий трек",
@@ -9320,6 +9337,8 @@ CUSTOM_VOICE_ACTIONS = {
     "window_maximize": "Развернуть окно",
     "window_restore": "Восстановить окно",
     "taskmgr": "Открыть диспетчер задач",
+    "terminal": "Открыть командную строку",
+    "focus_terminal": "Переключиться в терминал",
     "settings": "Открыть параметры Windows",
     "volume_up": "Увеличить громкость",
     "volume_down": "Уменьшить громкость",
@@ -9386,6 +9405,8 @@ WINDOWS_FOCUS_APPS = {
     "focus_browser": frozenset(("chrome.exe", "msedge.exe", "firefox.exe",
                                  "brave.exe", "opera.exe", "vivaldi.exe")),
     "focus_code": frozenset(("code.exe", "code - insiders.exe")),
+    "focus_terminal": frozenset(("windowsterminal.exe", "cmd.exe", "powershell.exe",
+                                  "pwsh.exe", "openconsole.exe", "conhost.exe")),
 }
 
 
@@ -9563,7 +9584,7 @@ def execute_windows_pc_command(action: str) -> str:
                 key(code, True)
                 key(code, False)
     elif action in ("window_minimize", "window_maximize", "window_restore",
-                    "window_close", "focus_browser", "focus_code",
+                    "window_close", "focus_browser", "focus_code", "focus_terminal",
                     "focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr"):
         candidates = available_windows_targets()
         if action in ("focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr"):
@@ -9572,6 +9593,10 @@ def execute_windows_pc_command(action: str) -> str:
                          if builtin_window_matches(target_name, item)), None)
         else:
             hwnd = select_windows_target(candidates, action)
+        if hwnd is None and action == "focus_terminal":
+            subprocess.Popen(["cmd.exe"], shell=False, close_fds=True,
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            return WINDOWS_PC_TITLES["terminal"]
         if hwnd is None:
             raise RuntimeError("Не нашёл подходящее открытое окно")
         u = ctypes.windll.user32
@@ -9587,6 +9612,9 @@ def execute_windows_pc_command(action: str) -> str:
                                 "window_restore": 9}[action])
     elif action == "settings":
         os.startfile("ms-settings:")
+    elif action == "terminal":
+        subprocess.Popen(["cmd.exe"], shell=False, close_fds=True,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
     else:
         executable = {"calculator": "calc.exe", "notepad": "notepad.exe",
                       "explorer": "explorer.exe", "taskmgr": "taskmgr.exe"}[action]
@@ -10191,8 +10219,9 @@ class NPCoreChatDialog(QDialog):
             return True
         finally:
             self._voice_action = False
-            if completed and is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"):
-                #НП: После голосового запуска приложения возвращаем фоновое прослушивание имени.
+            if completed and (action in ("terminal", "focus_terminal")
+                              or (is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"))):
+                #НП: Терминал не перекрывается диалогом, голосовое прослушивание имени возобновится.
                 QTimer.singleShot(0, self.hide)
             elif not completed or action not in ("shutdown", "restart", "lock", "sleep"):
                 self._resume_voice()
