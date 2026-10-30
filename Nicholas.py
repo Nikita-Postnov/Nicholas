@@ -9663,10 +9663,10 @@ def requested_window_close_target(text: str) -> str | None:
     if (not 2 <= len(name) <= 65 or
             re.search(r"\b(?:и|затем|потом)\s+(?:открой|запусти|сверни|закрой|переключи)\b", name) or
             re.search(
-        r"\b(?:задач\w*|напоминани\w*|заметк\w*|списк\w*|запис\w*|"
-        r"вкладк\w*|все|всех|всё|всё подряд|процесс\w*|служб\w*)\b",
-        name,
-    ):
+                r"\b(?:задач\w*|напоминани\w*|заметк\w*|списк\w*|запис\w*|"
+                r"вкладк\w*|все|всех|всё|всё подряд|процесс\w*|служб\w*)\b",
+                name,
+            )):
         return None
     return WINDOW_CLOSE_NAME_FORMS.get(name, name)
 
