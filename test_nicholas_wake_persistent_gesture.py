@@ -27,6 +27,7 @@ def load_methods():
     helper = next(node for node in TREE.body
                   if isinstance(node, ast.FunctionDef) and node.name == "_smooth")
     ctx = {
+        "Pose": object,
         "time": time,
         "random": random,
         "math": math,
