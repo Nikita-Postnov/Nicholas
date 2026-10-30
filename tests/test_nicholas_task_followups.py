@@ -54,6 +54,7 @@ class Dialog:
                                                          connected=True))
         self._resume_voice = Mock()
         self._handle_pc_command = Mock(return_value=False)
+        self._is_voice_transcription_artifact = Mock(return_value=False)
         self._send_chat = Mock()
 
     def isVisible(self):
