@@ -95,6 +95,38 @@ CREATE_NO_WINDOW = 0x08000000
 log = logging.getLogger("nicholas")
 
 
+class FrameTimings:
+    def __init__(self, interval_s: float = 60.0, windows: int = 3):
+        self.interval_s = interval_s
+        self.remaining = windows
+        self.started = None
+        self.samples = {"tick": [0, 0.0, 0.0], "paint": [0, 0.0, 0.0]}
+
+    def record(self, name: str, started_at: float) -> None:
+        if self.remaining <= 0:
+            return
+        now = time.perf_counter()
+        if self.started is None:
+            self.started = now
+        elapsed_ms = max(0.0, (now - started_at) * 1000.0)
+        stat = self.samples[name]
+        stat[0] += 1
+        stat[1] += elapsed_ms
+        stat[2] = max(stat[2], elapsed_ms)
+        period = now - self.started
+        if period < self.interval_s:
+            return
+        lines = []
+        for stage in ("tick", "paint"):
+            count, total, peak = self.samples[stage]
+            average = total / count if count else 0.0
+            lines.append(f"{stage}: {count} вызовов, среднее {average:.2f} мс, максимум {peak:.2f} мс")
+        log.info("Профиль анимации за %.0f с: %s", period, "; ".join(lines))
+        self.remaining -= 1
+        self.started = now
+        self.samples = {"tick": [0, 0.0, 0.0], "paint": [0, 0.0, 0.0]}
+
+
 def cursor_pos() -> QPoint:
     """Где сейчас курсор (глобальные координаты). Отдельной функцией — проверки подставляют свой."""
     return QCursor.pos()
@@ -4663,6 +4695,7 @@ class Pet(QWidget):
         self._last = now
         self._pose_t0 = now
         self._secs = 0
+        self._frame_timings = FrameTimings()
 
         self.frame = QTimer(self)
         self.frame.setTimerType(Qt.TimerType.PreciseTimer)   # ровный шаг — без «подёргиваний»
@@ -4700,7 +4733,10 @@ class Pet(QWidget):
         return geo.left() + 60 * self.s, geo.right() - 60 * self.s
 
     def _place(self) -> None:
-        self.move(int(self.px - self.width() / 2), int(self.py - self.height() + self.FEET * self.s))
+        x = int(self.px - self.width() / 2)
+        y = int(self.py - self.height() + self.FEET * self.s)
+        if self.x() != x or self.y() != y:
+            self.move(x, y)
 
     def set_size(self, key: str) -> None:
         self.st["size"] = key
@@ -5496,6 +5532,8 @@ class Pet(QWidget):
 
     # ── кадры ────────────────────────────────────────────────────────────
     def _frame(self) -> None:
+        measuring = self._frame_timings.remaining > 0
+        started_at = time.perf_counter() if measuring else 0.0
         now = time.monotonic()
         dt_ = min(0.1, now - self._last)
         self._last = now
@@ -5525,6 +5563,8 @@ class Pet(QWidget):
         want = 66 if calm else 33
         if self.frame.interval() != want:
             self.frame.setInterval(want)
+        if measuring:
+            self._frame_timings.record("tick", started_at)
 
     def _sync_bubble(self, now: float) -> None:
         if not self.bubble:
@@ -5532,7 +5572,6 @@ class Pet(QWidget):
             return
         text, t0, dur = self.bubble
         age = now - t0
-        self.bubble_hover = self.bubble_win.cursor_over_content()
         if self.bubble_hover:                          # пока читает, время показа не истекает
             dur = max(dur, age + 1.0)
             self.bubble = (text, t0, dur)
@@ -7115,6 +7154,8 @@ class Pet(QWidget):
 
     # ── отрисовка ────────────────────────────────────────────────────────
     def paintEvent(self, _e) -> None:
+        measuring = self._frame_timings.remaining > 0
+        started_at = time.perf_counter() if measuring else 0.0
         now = time.monotonic()
         pose = self.build_pose(now)
         self._last_pose = pose
@@ -7129,6 +7170,8 @@ class Pet(QWidget):
             except Exception:
                 pass
         paint_with_opacity(self, self.opacity, draw)
+        if measuring:
+            self._frame_timings.record("paint", started_at)
 
     # ── непрозрачный или полупрозрачный режим, выбранный пользователем ────
     def _opacity_target(self) -> float:
