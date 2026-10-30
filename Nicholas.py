@@ -3731,6 +3731,7 @@ ACT_DUR = {
     "idle": (2.5, 6.0), "walk": (99, 99), "work_sit": (25, 70), "work_stand": (8, 16), "coffee": (4.6, 4.6),
     "glasses": (1.8, 1.8), "watch": (2.2, 2.2), "think": (3.0, 5.0), "present": (6.0, 6.0),
     "stretch": (3.5, 3.5), "yawn": (2.2, 2.2), "whistle": (4.0, 6.0), "wave": (2.4, 2.4),
+    "wake_ack": (1.8, 1.8),
     "hot": (7.0, 7.0), "worried": (4.0, 4.0), "jump": (1.6, 1.6), "shrug": (2.2, 2.2),
     "angry": (2.2, 2.2), "land": (1.3, 1.3), "wake": (2.6, 2.6), "happy": (2.0, 2.0),
     "newspaper": (10.0, 16.0), "phone": (8.0, 12.0), "nap_desk": (25.0, 45.0), "sit_edge": (10.0, 25.0),
@@ -3771,13 +3772,13 @@ TALK_GESTURE = {
 STARTLE_ACTS = {"idle", "whistle", "think", "watch", "glasses", "beard", "cross", "drum", "breathe", "work_stand"}
 GAZE_FREE_ACTS = {"idle", "whistle", "think", "cross", "drum", "beard", "sit_edge", "lean", "watch", "breathe"}
 URGENT_ACTS = {"fall", "oops", "dangle", "land", "crash", "dance", "jump", "caught", "stumble", "parachute",
-               "wake", "knuckles"}
+               "wake", "wake_ack", "knuckles"}
 SEAT_TIME = 0.5            # сесть / встать, с
 TURN_TIME = 0.24           # повернуться из профиля в анфас и обратно, с
 LAP_SPOTS = {"hand_l", "hand_r", "ground", "open", "show", "tuck", "hug"}
 # формы кистей по занятиям (None — обычная); рука с ноутбуком всегда его держит
 HAND_SHAPES = {
-    "wave": (None, "palm"), "happy": (None, "thumb"), "angry": ("fist", "fist"), "think": (None, "point"),
+    "wave": (None, "palm"), "wake_ack": (None, "palm"), "happy": (None, "thumb"), "angry": ("fist", "fist"), "think": (None, "point"),
     "glasses": (None, "point"), "recover": (None, "point"), "watch": ("fist", None), "worried": ("open", "open"),
     "shrug": ("open", "open"), "jump": ("open", "open"), "caught": ("fist", "fist"), "stretch": ("fist", "fist"),
     "hot": (None, "open"), "knock": (None, "fist"), "yawn": (None, "open"), "land": ("open", "open"),
@@ -3790,7 +3791,7 @@ HAND_SHAPES = {
     "umbrella_shake": (None, "fist"), "startle": ("open", "open"),
 }
 # жёсткость «пружины» кистей: чем больше, тем резче успевают за целью (рад/с)
-HAND_STIFF = {"dance": 48.0, "fall": 34.0, "dangle": 26.0, "wave": 30.0, "hot": 32.0, "knock": 42.0,
+HAND_STIFF = {"dance": 48.0, "fall": 34.0, "dangle": 26.0, "wave": 30.0, "wake_ack": 32.0, "hot": 32.0, "knock": 42.0,
               "work_sit": 40.0, "work_stand": 40.0, "rub": 46.0, "tie": 34.0, "scratch": 36.0, "angry": 30.0,
               "caught": 30.0, "jump": 28.0, "snap": 40.0, "high_five": 44.0, "high_five_offer": 22.0,
               "handshake": 34.0, "handshake_offer": 18.0, "point_cursor": 22.0, "point_cursor_l": 22.0,
@@ -4091,9 +4092,17 @@ LAPTOP_HUG_ACTS = {"cross"}
 LAPTOP_RIGHT_ACTS = {"watch", "point_cursor_l"}
 # реакции и физика не ждут, пока он уложит ноутбук; сидячие занятия кладут его уже сидя
 LAP_WAIT_EXEMPT = {"crash", "recover", "land", "stumble", "lean", "dizzy", "caught", "chase", "fall", "oops",
-                   "dangle", "parachute", "leap", "crouch", "wake", "jump"}
+                   "dangle", "parachute", "leap", "crouch", "wake", "wake_ack", "jump"}
 SIT_ACTS = {"sleep", "dizzy", "sit_edge", "nap_desk", "work_sit"}
 LAP_DROP_ACTS = {"crash", "land", "stumble", "dizzy", "fall", "oops", "caught"}
+
+
+def wake_ack_hand(t: float, duration: float = 1.8) -> tuple[float, float]:
+    """Правая кисть плавно поднимается и удерживается у головы во время прослушивания."""
+    arrive = _smooth(max(0.0, min(1.0, t / 0.26)))
+    leave = _smooth(max(0.0, min(1.0, (duration - t) / 0.32)))
+    lift = arrive * leave
+    return 23.5 + 7.5 * lift, -49.0 - 62.0 * lift
 
 
 def laptop_spot(activity: str, pose: "Pose") -> str:
@@ -6380,6 +6389,10 @@ class Pet(QWidget):
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
             pose.eyes, pose.mouth = "happy", "grin"
+        elif a == "wake_ack":
+            pose.hands = (L, wake_ack_hand(t, self.act_dur))
+            pose.look = (0.0, 0.0)
+            pose.eyes, pose.brows, pose.mouth = "open", "raised", "smile"
         elif a == "happy":
             pose.eyes, pose.mouth = "happy", "grin"
             pose.blush = max(0.0, 1 - t / 2)
@@ -11683,7 +11696,7 @@ class NicholasApp(QObject):
         self.wake.pause()
         pet = getattr(self, "pet", None)
         if pet is not None:
-            pet.start("wake_ack", 1.5)
+            pet.start("wake_ack", 1.8)
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
