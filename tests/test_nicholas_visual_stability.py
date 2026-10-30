@@ -1,4 +1,5 @@
 import ast
+import copy
 import pathlib
 import unittest
 
@@ -18,6 +19,33 @@ def function(tree, name):
     return next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name)
 
 
+def without_approved_wake_gesture(fn):
+    cloned = copy.deepcopy(fn)
+    removed = 0
+    for item in ast.walk(cloned):
+        if not isinstance(item, ast.If):
+            continue
+        test = item.test
+        if not (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name)
+                and test.left.id == "a" and len(test.ops) == 1
+                and isinstance(test.ops[0], ast.Eq)
+                and len(test.comparators) == 1
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value == "wake_ack"):
+            continue
+        assert len(item.body) == 1
+        call = item.body[0]
+        assert isinstance(call, ast.Expr) and isinstance(call.value, ast.Call)
+        assert isinstance(call.value.func, ast.Name)
+        assert call.value.func.id == "nicholas_listening_pose"
+        assert len(item.orelse) == 1 and isinstance(item.orelse[0], ast.If)
+        successor = item.orelse[0]
+        item.test, item.body, item.orelse = successor.test, successor.body, successor.orelse
+        removed += 1
+    assert removed == 1, "Должно быть только одно явно разрешённое изменение позы на имя"
+    return cloned
+
+
 class NicholasVisualBaselineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -33,9 +61,12 @@ class NicholasVisualBaselineTests(unittest.TestCase):
     def test_person_window_setup_and_paint_are_unchanged(self):
         for name in ("__init__", "paintEvent", "build_pose", "_turn_view"):
             with self.subTest(method=name):
+                current = method(self.current, "Pet", name)
+                if name == "build_pose":
+                    current = without_approved_wake_gesture(current)
                 self.assertEqual(
                     ast.dump(method(self.stable, "Pet", name), include_attributes=False),
-                    ast.dump(method(self.current, "Pet", name), include_attributes=False),
+                    ast.dump(current, include_attributes=False),
                 )
 
     def test_bubble_setup_and_paint_are_unchanged(self):
