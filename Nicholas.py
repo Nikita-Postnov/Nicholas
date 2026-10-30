@@ -4901,6 +4901,10 @@ class Pet(QWidget):
     def start(self, name: str, dur: float | None = None, **data) -> None:
         now = time.monotonic()
         self.activity, self.act_t0, self.act = name, now, data
+        if name == "wake_ack":
+            self._wake_ack_t0 = now
+            self._wake_ack_duration = float(dur if dur is not None else ACT_DUR["wake_ack"][0])
+            log.info("Nicholas wake name acknowledged: right-hand gesture started")
         lo, hi = ACT_DUR.get(name, (3, 3))
         self.act_dur = dur if dur is not None else random.uniform(lo, hi)
         self.moving = False
@@ -6772,17 +6776,30 @@ class Pet(QWidget):
                 w1, w2 = math.sin(now * 2.7), abs(math.sin(now * 3.4))
                 tgt[1] = [19.0 + 5.0 * w1, -60.0 - 10.0 * w2]
                 pose.hand_shape = (pose.hand_shape[0], "open")
+        wake_started = getattr(self, "_wake_ack_t0", -1e9)
+        wake_duration = getattr(self, "_wake_ack_duration", 0.0)
+        wake_elapsed = now - wake_started
+        wake_active = 0.0 <= wake_elapsed < wake_duration
+        if wake_active:
+            rise = _smooth(min(1.0, wake_elapsed / 0.32))
+            lower = _smooth(min(1.0, (wake_duration - wake_elapsed) / 0.42))
+            strength = rise * lower
+            tgt[1] = [23.5 + 12.5 * strength, -49.0 - 73.0 * strength]
+            pose.hand_shape = (pose.hand_shape[0], "palm" if strength > 0.25 else "open")
+            pose.eyes = "open"
+            pose.brows = "raised"
+            pose.look = (0.0, -0.15)
         # взгляд ведёт: в начале нового занятия руки на мгновение задерживаются
         if a != self._act_seen:
             self._act_seen, self._act_switch = a, now
             self._hold_tgt = [list(x) for x in self._last_tgt] if self._last_tgt else None
         self._last_tgt = [list(tgt[0]), list(tgt[1])]
-        if (self._hold_tgt is not None and a not in URGENT_ACTS and now - self._act_switch < 0.14
-                and not pose.side):
+        if (self._hold_tgt is not None and a not in URGENT_ACTS and not wake_active
+                and now - self._act_switch < 0.14 and not pose.side):
             tgt = [list(self._hold_tgt[0]), list(self._hold_tgt[1])]
         if pose.laptop == "hand_l":
             pose.hand_shape = ("rest", pose.hand_shape[1])
-        elif pose.laptop == "hand_r":
+        elif pose.laptop == "hand_r" and not wake_active:
             pose.hand_shape = (pose.hand_shape[0], "rest")
         if a != "dance" and not pose.side:            # дыхание и лёгкое «ничегонеделание» кистей
             amp = 1.0 if a in HAND_RELAXED else 0.35
@@ -6799,7 +6816,7 @@ class Pet(QWidget):
             self._hcur, self._hvel, self._ht = [list(tgt[0]), list(tgt[1])], [[0.0, 0.0], [0.0, 0.0]], now
         dt_ = max(0.0, min(0.1, now - self._ht))
         self._ht = now
-        omega = HAND_STIFF.get(a, 16.0)
+        omega = HAND_STIFF["wake_ack"] if wake_active else HAND_STIFF.get(a, 16.0)
         zeta = 0.68                                    # чуть меньше критического — живой перехлёст
         steps = max(1, int(dt_ / 0.008) + 1)
         h = dt_ / steps
