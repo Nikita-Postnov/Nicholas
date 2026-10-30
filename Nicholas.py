@@ -9688,7 +9688,12 @@ def close_visible_window_command(text: str, allowed_programs=()):
         return ("Не нашёл открытое окно «" + target + "»."
                 if problem == "Открытое окно не найдено" else problem)
     try:
-        if not ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0):
+        user32 = ctypes.windll.user32
+        user32.PostMessageW.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
+        ]
+        user32.PostMessageW.restype = ctypes.c_bool
+        if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
             return "Windows не разрешила закрыть окно «" + title[:80] + "»"
     except (OSError, ValueError) as exc:
         return "Не удалось отправить запрос закрытия: " + str(exc)[:140]
