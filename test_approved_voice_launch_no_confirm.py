@@ -38,7 +38,7 @@ class ApprovedVoiceLaunchTests(unittest.TestCase):
               "QMessageBox": Msg, "russian_question": self.confirm,
               "subprocess": SimpleNamespace(Popen=self.launch), "CREATE_NO_WINDOW": 0x08000000,
               "QTimer": SimpleNamespace(singleShot=self.schedule)}
-        selected = [functions[x] for x in ("normalize_allowed_programs", "allowed_program_for_phrase")]
+        selected = [functions[x] for x in ("normalize_allowed_programs", "allowed_program_for_phrase", "allowed_program_focus_for_phrase")]
         exec(compile(ast.Module(body=selected + [run], type_ignores=[]), "approved_voice", "exec"), ns)
         self.run = ns["run_allowed_program_command"]
         self.app = SimpleNamespace(state={"allowed_programs": [
