@@ -20,7 +20,7 @@ class VoiceHallucinationTests(unittest.TestCase):
         namespace = {"re": re}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[])),
                      str(ROOT / "Nicholas.py"), "exec"), namespace)
-        cls.detect = namespace["_is_voice_transcription_artifact"]
+        cls.detect = staticmethod(namespace["_is_voice_transcription_artifact"])
 
     def test_rejects_common_subtitle_hallucinations(self):
         for phrase in ("Субтитры сделал DimaTorzok", "Субтитры подготовила Мария",
