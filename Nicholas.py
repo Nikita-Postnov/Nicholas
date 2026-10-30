@@ -9482,6 +9482,122 @@ def available_windows_targets():
 
 
 
+def requested_window_focus_target(text: str):
+    if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
+        return None
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
+    patterns = (
+        (r"(?:переключи|переключись|переключиться|перейди|переключить)\s+(?:на|в)\s+(.+)", True),
+        (r"(?:покажи|верни|выведи|подними)\s+(?:окно|приложение|программу)\s+(.+)", True),
+        (r"(?:выведи|подними|перемести|верни)\s+(.+?)\s+на\s+(?:первый|передний)\s+план", True),
+        (r"(?:покажи|верни)\s+(.+)", False),
+    )
+    for pattern, explicit in patterns:
+        match = re.fullmatch(pattern, phrase)
+        if match:
+            target = re.sub(r"^(?:окно|приложение|программу)\s+", "", match.group(1)).strip()
+            if not 2 <= len(target) <= 65:
+                return None
+            if re.search(r"\b(?:задач\w*|напоминани\w*|заметк\w*|списк\w*|запис\w*|просроченн\w*)\b", target):
+                return None
+            return target, explicit
+    return None
+
+
+WINDOW_NAME_ALIASES = {
+    "хром": ("chrome.exe",),
+    "гугл хром": ("chrome.exe",),
+    "браузер": ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"),
+    "блокнот": ("notepad.exe",),
+    "проводник": ("explorer.exe",),
+    "диспетчер задач": ("taskmgr.exe",),
+    "калькулятор": ("calculatorapp.exe", "calculator.exe", "calc.exe"),
+    "терминал": ("windowsterminal.exe", "pwsh.exe", "powershell.exe", "cmd.exe"),
+    "командная строка": ("cmd.exe", "openconsole.exe", "windowsterminal.exe"),
+    "ноутбуккеа": ("np_laptopcare.exe",),
+    "laptopcare": ("np_laptopcare.exe",),
+    "заметки": ("np_notes.exe",),
+    "choice": ("choice.exe",),
+}
+
+
+def find_visible_window(target: str, candidates, allowed_programs=()):
+    """Возвращает (HWND, заголовок, причина). Ничего не запускает и не выполняет."""
+    query = " ".join(target.casefold().replace("ё", "е").split())
+    if not 2 <= len(query) <= 65:
+        return None, "", "Некорректное название окна"
+    image_paths = set()
+    for program in normalize_allowed_programs(allowed_programs):
+        names = [program["name"], *program.get("aliases", [])]
+        if query in {" ".join(str(name).casefold().replace("ё", "е").split()) for name in names}:
+            image_paths.add(ntpath.normcase(program["path"]))
+    aliases = WINDOW_NAME_ALIASES.get(query, ())
+    matches = []
+    for candidate in candidates:
+        if len(candidate) < 3:
+            continue
+        hwnd, executable, title = candidate[:3]
+        if type(hwnd) is not int or hwnd <= 0 or not isinstance(executable, str) or not isinstance(title, str):
+            continue
+        if not title.strip():
+            continue
+        exe = executable.casefold()
+        name = exe.removesuffix(".exe").replace("_", " ")
+        caption = " ".join(title.casefold().replace("ё", "е").split())
+        path = candidate[3] if len(candidate) > 3 else ""
+        score = 0
+        if path and isinstance(path, str) and ntpath.normcase(path) in image_paths:
+            score = 120
+        elif exe in aliases:
+            score = 110
+        elif query in (name, exe):
+            score = 100
+        elif caption == query:
+            score = 90
+        elif re.search(r"(?<!\w)" + re.escape(query) + r"(?!\w)", caption):
+            score = 60
+        if score:
+            matches.append((score, hwnd, exe, title))
+    if not matches:
+        return None, "", "Открытое окно не найдено"
+    best = max(match[0] for match in matches)
+    top = [match for match in matches if match[0] == best]
+    unique_processes = {match[2] for match in top}
+    if len(unique_processes) > 1:
+        titles = list(dict.fromkeys(match[3] for match in top))
+        return None, "", "Найдено несколько приложений: " + "; ".join(titles[:3])
+    return top[0][1], top[0][3], ""
+
+
+def focus_visible_window_command(text: str, allowed_programs=()):
+    """Обрабатывает локальный запрос. None — не команда переключения."""
+    parsed = requested_window_focus_target(text)
+    if parsed is None:
+        return None
+    target, explicit = parsed
+    if not IS_WIN:
+        return "Переключение окон доступно только в Windows"
+    try:
+        hwnd, title, problem = find_visible_window(
+            target, available_windows_targets(), allowed_programs
+        )
+    except (OSError, ValueError) as exc:
+        return "Не удалось получить список окон: " + str(exc)[:140]
+    if hwnd is None:
+        return ("Не нашёл окно «" + target + "»." if problem == "Открытое окно не найдено" else problem) if explicit else None
+    try:
+        if not bring_window_to_foreground(hwnd):
+            return "Windows не разрешила вывести окно «" + title[:80] + "» на передний план"
+    except (OSError, ValueError) as exc:
+        return "Не удалось переключиться на окно: " + str(exc)[:140]
+    return "Переключился на «" + title[:80] + "»."
+
+
 def bring_window_to_foreground(hwnd: int) -> bool:
     """Восстанавливает и активирует существующее окно без режима always-on-top."""
     if not IS_WIN or type(hwnd) is not int or hwnd <= 0:
@@ -10166,6 +10282,23 @@ class NPCoreChatDialog(QDialog):
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
+                return True
+            focus_result = focus_visible_window_command(
+                text, self.app.state.get("allowed_programs", []))
+            if focus_result is not None:
+                self._task_focus = None
+                if self._voice_running:
+                    self.microphone.stop(cancel=True)
+                    self._voice_running = False
+                self.status.setText(focus_result)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                    + "\nНиколас: " + focus_result)
+                self.edit.clear()
+                if focus_result.startswith("Переключился на «"):
+                    QTimer.singleShot(0, self.hide)
+                else:
+                    self._resume_voice()
                 return True
             if program_phrase_needs_configuration(text, self.app.state.get("allowed_programs", [])):
                 self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
@@ -11846,6 +11979,13 @@ class NicholasApp(QObject):
             finally:
                 self.wake.resume()
             return
+        if command:
+            focus_result = focus_visible_window_command(command, entries)
+            if focus_result is not None:
+                if pet is not None:
+                    pet.say("status", force=True, report=focus_result)
+                self.wake.resume()
+                return
         self.open_npcore_chat()
         dlg = self._npcore_chat
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
@@ -12566,6 +12706,7 @@ class NicholasApp(QObject):
             "• Открой настройки Windows / Покажи рабочий стол\n"
             "• Сверни активное окно / Разверни текущее окно / Восстанови окно\n"
             "• Переключись на браузер / Переключись на VS Code\n"
+            "• Переключись на Choice / Покажи окно LaptopCare / Перейди в Chrome\n"
             "• Выведи калькулятор на первый план / Выведи 1С на первый план\n"
             "• Поставь воспроизведение на паузу / Следующий трек / Предыдущий трек\n\n"
             "Понимаю также короткие и разговорные варианты: «Выруби комп», "
