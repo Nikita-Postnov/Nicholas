@@ -9030,7 +9030,23 @@ WINDOWS_PC_PHRASES = {
     "focus_code": (
         "переключись на vs code", "переключись в vs code",
         "покажи visual studio code", "переключись на visual studio code",
-        "верни окно vs code",
+        "верни окно vs code", "выведи vs code на первый план",
+    ),
+    "focus_calculator": (
+        "выведи калькулятор на первый план", "подними калькулятор на передний план",
+        "переключись на калькулятор", "верни окно калькулятора",
+    ),
+    "focus_notepad": (
+        "выведи блокнот на первый план", "подними блокнот на передний план",
+        "переключись на блокнот", "верни окно блокнота",
+    ),
+    "focus_explorer": (
+        "выведи проводник на первый план", "подними проводник на передний план",
+        "переключись на проводник", "верни окно проводника",
+    ),
+    "focus_taskmgr": (
+        "выведи диспетчер задач на первый план", "подними диспетчер задач на передний план",
+        "переключись на диспетчер задач", "верни окно диспетчера задач",
     ),
     "media_play_pause": (
         "поставь музыку на паузу", "поставь воспроизведение на паузу",
@@ -9076,6 +9092,10 @@ WINDOWS_PC_TITLES = {
     "window_restore": "Восстановил размер окна",
     "focus_browser": "Переключился на окно браузера",
     "focus_code": "Переключился на VS Code",
+    "focus_calculator": "Вывел калькулятор на передний план",
+    "focus_notepad": "Вывел блокнот на передний план",
+    "focus_explorer": "Вывел проводник на передний план",
+    "focus_taskmgr": "Вывел диспетчер задач на передний план",
     "media_play_pause": "Переключил паузу воспроизведения",
     "media_next": "Переключил на следующий трек",
     "media_previous": "Переключил на предыдущий трек",
@@ -9368,19 +9388,24 @@ def execute_windows_pc_command(action: str) -> str:
                 key(code, True)
                 key(code, False)
     elif action in ("window_minimize", "window_maximize", "window_restore",
-                    "window_close", "focus_browser", "focus_code"):
-        hwnd = select_windows_target(available_windows_targets(), action)
+                    "window_close", "focus_browser", "focus_code",
+                    "focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr"):
+        candidates = available_windows_targets()
+        if action in ("focus_calculator", "focus_notepad", "focus_explorer", "focus_taskmgr"):
+            target_name = action.removeprefix("focus_")
+            hwnd = next((item[0] for item in candidates
+                         if builtin_window_matches(target_name, item)), None)
+        else:
+            hwnd = select_windows_target(candidates, action)
         if hwnd is None:
             raise RuntimeError("Не нашёл подходящее открытое окно")
         u = ctypes.windll.user32
         if action == "window_close":
             if not u.PostMessageW(hwnd, 0x0010, 0, 0):
                 raise OSError("Windows не удалось отправить запрос на закрытие окна")
-        elif action in ("focus_browser", "focus_code"):
-            if u.IsIconic(hwnd):
-                u.ShowWindow(hwnd, 9)
-            if not u.SetForegroundWindow(hwnd):
-                raise OSError("Windows не разрешила переключение на окно")
+        elif action.startswith("focus_"):
+            if not bring_window_to_foreground(hwnd):
+                raise OSError("Windows не разрешила вывести окно на передний план")
         else:
             u.ShowWindow(hwnd, {"window_minimize": 6,
                                 "window_maximize": 3,
