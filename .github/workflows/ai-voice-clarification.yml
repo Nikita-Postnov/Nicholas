@@ -1,0 +1,33 @@
+name: Nicholas AI voice clarification
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ai-voice-clarification-20261030
+    paths:
+      - Nicholas.py
+      - test_nicholas_ai_clarification.py
+      - .github/workflows/ai-voice-clarification.yml
+  pull_request:
+    paths:
+      - Nicholas.py
+      - test_nicholas_ai_clarification.py
+      - .github/workflows/ai-voice-clarification.yml
+
+jobs:
+  desktop-voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check Nicholas syntax
+        run: python -m py_compile Nicholas.py
+      - name: Test clarification without Qt
+        run: python -m unittest -v test_nicholas_ai_clarification.py
