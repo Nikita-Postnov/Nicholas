@@ -1,0 +1,33 @@
+name: Nicholas atomic update acknowledgement
+
+on:
+  push:
+    branches:
+      - main
+      - fix/update-ack-atomic-20261030
+    paths:
+      - Nicholas.py
+      - test_nicholas_update_ack_atomic.py
+      - .github/workflows/nicholas-update-ack-atomic.yml
+  pull_request:
+    paths:
+      - Nicholas.py
+      - test_nicholas_update_ack_atomic.py
+      - .github/workflows/nicholas-update-ack-atomic.yml
+
+jobs:
+  acknowledgement:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Nicholas
+        run: python -m py_compile Nicholas.py
+      - name: Verify atomic update acknowledgement and rollback safety
+        run: python -m unittest -v test_nicholas_update_ack_atomic.py

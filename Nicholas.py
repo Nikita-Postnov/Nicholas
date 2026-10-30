@@ -346,13 +346,19 @@ def acknowledge_nicholas_update(token: str, server, app) -> None:
             or not server.isListening() or app._quitting):
         return
     marker = SCRIPT_PATH.with_name(".Nicholas-update-ready-" + token)
+    staging = marker.with_name(marker.name + ".tmp")
     try:
-        with marker.open("x", encoding="ascii") as out:
+        with staging.open("x", encoding="ascii") as out:
             out.write(token)
             out.flush()
             os.fsync(out.fileno())
+        if marker.exists():
+            raise FileExistsError(str(marker))
+        os.replace(staging, marker)
     except OSError:
         log.exception("Nicholas update startup acknowledgement")
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def stage_nicholas_update(target: Path, content: bytes) -> Path:
