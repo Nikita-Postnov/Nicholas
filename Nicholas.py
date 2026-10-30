@@ -9478,6 +9478,8 @@ def available_windows_targets():
     u.GetWindowThreadProcessId.argtypes = [vp, ctypes.POINTER(ctypes.c_uint32)]
     u.GetWindowTextLengthW.argtypes = [vp]
     u.GetWindowTextLengthW.restype = ctypes.c_int
+    u.GetClassNameW.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_int]
+    u.GetClassNameW.restype = ctypes.c_int
     k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
     k.OpenProcess.restype = vp
     k.QueryFullProcessImageNameW.argtypes = [vp, ctypes.c_uint32,
@@ -9504,20 +9506,23 @@ def available_windows_targets():
             u.GetWindowTextW(hwnd, title, length + 1)
             if not title.value.strip():
                 return True
+            class_buffer = ctypes.create_unicode_buffer(256)
+            window_class = (class_buffer.value if u.GetClassNameW(
+                hwnd, class_buffer, len(class_buffer)) else "")
+            exe, image_path = "", ""
             process = k.OpenProcess(0x1000, 0, pid.value)
-            if not process:
+            if process:
+                try:
+                    path = ctypes.create_unicode_buffer(1024)
+                    size = ctypes.c_uint32(len(path))
+                    if k.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
+                        image_path = ntpath.normcase(path.value)
+                        exe = ntpath.basename(path.value).casefold()
+                finally:
+                    k.CloseHandle(process)
+            if exe in ("explorer.exe", "applicationframehost.exe") and title.value == "Program Manager":
                 return True
-            try:
-                path = ctypes.create_unicode_buffer(1024)
-                size = ctypes.c_uint32(len(path))
-                if not k.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
-                    return True
-                exe = os.path.basename(path.value).casefold()
-            finally:
-                k.CloseHandle(process)
-            if exe in ("explorer.exe", "applicationframehost.exe") and title.value in ("", "Program Manager"):
-                return True
-            candidates.append((int(hwnd), exe, title.value, ntpath.normcase(path.value)))
+            candidates.append((int(hwnd), exe, title.value, image_path, window_class))
         except (OSError, ValueError, AttributeError):
             pass
         return True
@@ -9554,6 +9559,17 @@ def requested_window_focus_target(text: str):
             return target, explicit
     return None
 
+
+WINDOW_LOCALIZED_TITLES = {
+    "калькулятор": ("calculator", "калькулятор"),
+    "калькулятора": ("calculator", "калькулятор"),
+    "блокнот": ("notepad", "блокнот"),
+    "диспетчер задач": ("task manager", "диспетчер задач"),
+}
+
+WINDOW_PACKAGED_CLASSES = frozenset((
+    "applicationframewindow", "winuidesktopwin32windowclass",
+))
 
 WINDOW_NAME_ALIASES = {
     "хром": ("chrome.exe",),
@@ -9601,11 +9617,23 @@ def find_visible_window(target: str, candidates, allowed_programs=()):
         name = exe.removesuffix(".exe").replace("_", " ")
         caption = " ".join(title.casefold().replace("ё", "е").split())
         path = candidate[3] if len(candidate) > 3 else ""
+        window_class = candidate[4] if len(candidate) > 4 else ""
+        packaged = (
+            exe == "applicationframehost.exe" or
+            (isinstance(window_class, str)
+             and window_class.casefold() in WINDOW_PACKAGED_CLASSES)
+        )
+        localized_exact_title = (
+            caption in WINDOW_LOCALIZED_TITLES.get(query, ())
+            and (packaged or exe in WINDOW_NAME_ALIASES.get(query, ()))
+        )
         score = 0
         if path and isinstance(path, str) and ntpath.normcase(path) in image_paths:
             score = 120
         elif exe in aliases:
             score = 110
+        elif localized_exact_title:
+            score = 105
         elif query in (name, exe):
             score = 100
         elif caption == query:
