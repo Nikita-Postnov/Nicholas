@@ -44,6 +44,23 @@ class ForegroundWindowsTests(unittest.TestCase):
         self.assertEqual(find(self.app, [fake, approved]), 52)
         self.assertIsNone(find(self.app, [fake]))
 
+    def test_builtin_foreground_voice_phrases(self):
+        ns = {"re": re}
+        vars_to_load = []
+        for node in TREE.body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "WINDOWS_PC_PHRASES"
+                    for target in node.targets):
+                vars_to_load.append(node)
+        vars_to_load.append(FUNCTIONS["parse_windows_pc_command"])
+        exec(compile(ast.Module(body=vars_to_load, type_ignores=[]),
+                     "<builtin-foreground>", "exec"), ns)
+        parse = ns["parse_windows_pc_command"]
+        self.assertEqual(parse("Николас, выведи калькулятор на первый план"), "focus_calculator")
+        self.assertEqual(parse("Переключись на блокнот"), "focus_notepad")
+        self.assertEqual(parse("Выведи проводник на первый план"), "focus_explorer")
+        self.assertEqual(parse("Верни окно диспетчера задач"), "focus_taskmgr")
+
     def test_builtin_process_matching_not_based_only_on_caption(self):
         match = SCOPE["builtin_window_matches"]
         self.assertTrue(match("calculator", (15, "CalculatorApp.exe", "Калькулятор")))
