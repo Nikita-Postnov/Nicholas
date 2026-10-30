@@ -9219,7 +9219,10 @@ def looks_like_windows_intent(text: str) -> bool:
         r"параметр\w*|настройк\w*|приложени\w*|програм\w*|"
         r"откро\w*|открой|запуст\w*|выключ\w*|выруб\w*|"
         r"перезагруз\w*|перезапуст\w*|заблокир\w*|усып\w*|"
-        r"сверн\w*|прибав\w*|убав\w*)\b",
+        r"сверн\w*|прибав\w*|убав\w*|"
+        r"(?:следующ\w*|предыдущ\w*)\s+(?:трек\w*|песн\w*)|"
+        r"постав\w*\s+(?:на\s+)?пауз\w*|"
+        r"(?:покаж\w*|верни\w*|вывед\w*|подним\w*)\s+(?:окно|браузер\w*|калькулятор\w*|блокнот\w*|проводник\w*))\b",
         text.casefold().replace("ё", "е"),
     ))
 
@@ -9851,6 +9854,15 @@ class NPCoreChatDialog(QDialog):
                 self.submit()
             else:
                 self._voice_confirm("Записать в NPCore", action["text"].strip(), "quick_save", mode)
+        elif intent == "clarify":
+            question = str(action.get("question") or "").strip()[:160]
+            self._voice_auto = False
+            self.status.setText("Уточни голосовую команду: " + question)
+            self.transcript.appendPlainText(
+                "\nТы (голос): " + text +
+                "\nНиколас: " + question +
+                "\nПовтори фразу или исправь текст и нажми «Отправить».")
+            self.send.setEnabled(True)
         else:
             if looks_like_windows_intent(text) and self.app.rem.connected:
                 self._request_pc_intent(text, is_voice=True)
@@ -10157,6 +10169,16 @@ class NPCoreChatDialog(QDialog):
             if self._handle_pc_command(
                     text, is_voice=pending["is_voice"],
                     action_override=data["action"]):
+                return
+        if (not err and isinstance(data, dict) and data.get("ok") is True
+                and data.get("intent") == "clarify"):
+            question = str(data.get("question") or "").strip()[:160]
+            if question:
+                self._voice_auto = False
+                self.status.setText("Николас уточняет: " + question)
+                self.transcript.appendPlainText(
+                    "\nТы: " + text + "\nНиколас: " + question +
+                    "\nПожалуйста, уточни команду — никакое действие не выполнено.")
                 return
         self._send_chat(text)
 
