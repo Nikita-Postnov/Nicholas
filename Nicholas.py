@@ -8496,7 +8496,8 @@ def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") ->
     return max(300.0, min(2000.0, max(350.0, min(1800.0, noise_floor * 3.0)) * multiplier))
 
 
-def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "normal") -> bytes:
+def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "normal",
+                                on_chunk=None) -> bytes:
     """Windows WinMM capture. No QtMultimedia and no third-party audio packages."""
     if not IS_WIN:
         raise OSError("Запись микрофона доступна только в Windows")
@@ -8570,6 +8571,8 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                 if hdr.dwBytesRecorded:
                     samples = ctypes.string_at(hdr.lpData, hdr.dwBytesRecorded)
                     chunks.append(samples)
+                    if on_chunk is not None:
+                        on_chunk(samples, rate)
                     values = array_mod.array("h")
                     values.frombytes(samples[:len(samples) & ~1])
                     subsample = values[::16]
@@ -8619,6 +8622,14 @@ NICHOLAS_VOSK_SHA256 = "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5
 def contains_nicholas_wake(phrase: str) -> bool:
     return bool(isinstance(phrase, str) and
                 re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е")))
+
+
+def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bool]:
+    if recognizer.AcceptWaveform(pcm):
+        result = json.loads(recognizer.Result())
+        return result, contains_nicholas_wake(str(result.get("text") or ""))
+    partial = json.loads(recognizer.PartialResult())
+    return None, contains_nicholas_wake(str(partial.get("partial") or ""))
 
 
 def remaining_nicholas_command(phrase: str) -> str:
@@ -8761,6 +8772,7 @@ def install_nicholas_wake_assets() -> None:
 
 class NicholasWakeListener(QObject):
     #НП: Qt-сигналы передают результат из отдельного потока только в основной GUI.
+    acknowledged = Signal()
     detected = Signal(object, str)
     notice = Signal(str)
     installed = Signal(str)
@@ -8772,6 +8784,7 @@ class NicholasWakeListener(QObject):
         self.app = app
         self.status = "Не запущено"
         self.worker = None
+        self._model = None
         self.stop_event = threading.Event()
         self.paused = False
         self.failed = False
@@ -8812,7 +8825,7 @@ class NicholasWakeListener(QObject):
 
     def resume(self):
         self.paused = False
-        QTimer.singleShot(900, self.refresh)
+        QTimer.singleShot(150, self.refresh)
 
     def refresh(self):
         if (self.app._quitting or self.paused or
@@ -8846,34 +8859,40 @@ class NicholasWakeListener(QObject):
             import io
             import wave
             SetLogLevel(-1)
-            model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
+            model = self._model
+            if model is None:
+                model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
+                self._model = model
             while not stop.is_set():
-                wav = _nicholas_record_microphone(stop, self.app.state.get("mic_sensitivity", "normal"))
+                recognizer = None
+                segments = []
+                words = []
+                early_ack = False
+
+                def process_audio_chunk(pcm, rate):
+                    nonlocal recognizer, early_ack
+                    if recognizer is None:
+                        recognizer = KaldiRecognizer(model, rate)
+                        recognizer.SetWords(True)
+                    result, heard_name = nicholas_wake_stream_result(recognizer, pcm)
+                    if result is not None:
+                        segments.append(str(result.get("text") or ""))
+                        words.extend(result.get("result") or [])
+                    if heard_name and not early_ack:
+                        early_ack = True
+                        self.acknowledged.emit()
+
+                wav = _nicholas_record_microphone(
+                    stop, self.app.state.get("mic_sensitivity", "normal"),
+                    on_chunk=process_audio_chunk
+                )
                 if stop.is_set():
                     break
-                if not wav:
+                if not wav or recognizer is None:
                     continue
-                with wave.open(io.BytesIO(wav), "rb") as source:
-                    rate = source.getframerate()
-                    if source.getnchannels() != 1 or source.getsampwidth() != 2:
-                        continue
-                    recognizer = KaldiRecognizer(model, rate)
-                    recognizer.SetWords(True)
-                    segments = []
-                    words = []
-                    while not stop.is_set():
-                        pcm = source.readframes(4000)
-                        if not pcm:
-                            break
-                        if recognizer.AcceptWaveform(pcm):
-                            part = json.loads(recognizer.Result())
-                            segments.append(str(part.get("text") or ""))
-                            words.extend(part.get("result") or [])
-                    if stop.is_set():
-                        break
-                    final = json.loads(recognizer.FinalResult())
-                    segments.append(str(final.get("text") or ""))
-                    words.extend(final.get("result") or [])
+                final = json.loads(recognizer.FinalResult())
+                segments.append(str(final.get("text") or ""))
+                words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
                 if not contains_nicholas_wake(phrase):
@@ -11666,6 +11685,9 @@ class NicholasApp(QObject):
         self.companion = NPCoreCompanion(self)
         self.speech = NicholasSpeech(self)
         self.wake = NicholasWakeListener(self)
+        self._wake_gesture_early = False
+        self.wake.acknowledged.connect(self._on_wake_acknowledged)
+        self.wake.observed.connect(self._on_wake_observed)
         self.wake.detected.connect(self._on_wake_detected)
         self.wake.notice.connect(self._on_wake_error)
         self._wake_timer = QTimer(self)
@@ -11915,7 +11937,20 @@ class NicholasApp(QObject):
         if answer == QMessageBox.StandardButton.Yes:
             self.wake.start_install()
 
+    def _on_wake_acknowledged(self):
+        if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
+            return
+        if not self._wake_gesture_early:
+            self._wake_gesture_early = True
+            self.pet.start("wake_ack", 2.4)
+            self.pet.update()
+
+    def _on_wake_observed(self, heard_name):
+        if not heard_name:
+            self._wake_gesture_early = False
+
     def _on_wake_error(self, message):
+        self._wake_gesture_early = False
         if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
             return
         self.wake._fails += 1
@@ -11932,8 +11967,10 @@ class NicholasApp(QObject):
         self.wake._reset_failures()
         self.wake.pause()
         pet = getattr(self, "pet", None)
-        if pet is not None:
+        if pet is not None and not self._wake_gesture_early:
             pet.start("wake_ack", 2.4)
+            pet.update()
+        self._wake_gesture_early = False
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
