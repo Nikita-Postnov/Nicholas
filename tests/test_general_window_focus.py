@@ -21,7 +21,9 @@ def load_window_focus_helpers():
         if isinstance(node, ast.FunctionDef) and node.name in names:
             nodes.append(node)
         elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "WINDOW_NAME_ALIASES"
+            isinstance(target, ast.Name) and target.id in {
+                "WINDOW_NAME_ALIASES", "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES"
+            }
             for target in node.targets
         ):
             nodes.append(node)
@@ -78,6 +80,15 @@ class GeneralWindowFocusTests(unittest.TestCase):
         self.assertEqual(find("хром", [(4, "chrome.exe", "Главная", "C:\\chrome.exe")])[0], 4)
         self.assertEqual(find("Заметки", [(9, "NP_Notes.exe", "Записи", "C:\\NP_Notes.exe")])[0], 9)
         self.assertEqual(find("LaptopCare", [(7, "NP_LaptopCare.exe", "LaptopCare", "C:\\NP_LaptopCare.exe")])[0], 7)
+
+    def test_english_calculator_applicationframe_is_found(self):
+        find = self.functions["find_visible_window"]
+        windows = [
+            (10, "chrome.exe", "Calculator — web", r"C:\\chrome.exe", "Chrome_WidgetWin_1"),
+            (12, "applicationframehost.exe", "Calculator", r"C:\\Windows\\ApplicationFrameHost.exe", "ApplicationFrameWindow"),
+        ]
+        self.assertEqual(find("калькулятор", windows)[0], 12)
+        self.assertEqual(find("калькулятор", [(13, "", "Calculator", "", "ApplicationFrameWindow")])[0], 13)
 
     def test_title_matching_handles_arbitrary_windows(self):
         find = self.functions["find_visible_window"]
