@@ -9645,14 +9645,14 @@ def requested_window_close_target(text: str) -> str | None:
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?николас\\b\\s*[,!:;.\\-—]*\\s*", "", phrase)
-    phrase = re.sub(r"\\bпожалуйста\\b", " ", phrase)
-    phrase = re.sub(r"[,!:;.\\-—?]+", " ", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = " ".join(phrase.split())
-    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\\s+", "", phrase)
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     match = re.fullmatch(
-        r"(?:закрой|закрыть|закрывай|закройте)\\s+"
-        r"(?:(?:окно|приложение|программу)\\s+)?(.+)",
+        r"(?:закрой|закрыть|закрывай|закройте)\s+"
+        r"(?:(?:окно|приложение|программу)\s+)?(.+)",
         phrase,
     )
     if not match:
@@ -9661,8 +9661,8 @@ def requested_window_close_target(text: str) -> str | None:
     if name in ("окно", "это окно", "текущее окно", "активное окно", "открытое окно"):
         return None
     if not 2 <= len(name) <= 65 or re.search(
-        r"\\b(?:задач\\w*|напоминани\\w*|заметк\\w*|списк\\w*|запис\\w*|"
-        r"вкладк\\w*|все|всех|всё|всё подряд|процесс\\w*|служб\\w*)\\b",
+        r"\b(?:задач\w*|напоминани\w*|заметк\w*|списк\w*|запис\w*|"
+        r"вкладк\w*|все|всех|всё|всё подряд|процесс\w*|служб\w*)\b",
         name,
     ):
         return None
