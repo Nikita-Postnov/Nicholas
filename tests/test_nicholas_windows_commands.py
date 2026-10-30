@@ -221,6 +221,8 @@ class WindowsVoiceCommandTests(unittest.TestCase):
 
     def _load_wake_method(self):
         ns = dict(self.ns)
+        ns["allowed_program_for_phrase"] = lambda phrase, entries: None
+        ns["allowed_program_focus_for_phrase"] = lambda phrase, entries: None
         for name in ("remaining_nicholas_command",):
             node = FUNCTIONS[name]
             exec(compile(ast.fix_missing_locations(ast.Module(
