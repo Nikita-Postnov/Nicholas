@@ -9717,8 +9717,8 @@ class NPCoreChatDialog(QDialog):
     def _is_voice_transcription_artifact(self, text):
         normalized = " ".join(text.casefold().replace("ё", "е").split())
         return bool(re.search(
-            r"^(?:субтитры\\s+(?:сделал|сделала|подготовил|подготовила)|"
-            r"субтитры\\s+от|перевод\\s+и\\s+субтитры)\\b",
+            r"^(?:субтитры\s+(?:сделал|сделала|подготовил|подготовила)|"
+            r"субтитры\s+от|перевод\s+и\s+субтитры)\b",
             normalized,
         ))
 
