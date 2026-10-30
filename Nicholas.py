@@ -3838,10 +3838,18 @@ HAND_RELAXED = {"idle", "whistle", "happy", "think", "watch", "phone", "coffee",
 SPEECH_MULT = {"short": 0.7, "normal": 1.0, "long": 1.6}
 
 
-def nicholas_listening_pose(pose: Pose, elapsed: float, duration: float) -> None:
-    rise = _smooth(max(0.0, min(1.0, elapsed / 0.32)))
-    lower = _smooth(max(0.0, min(1.0, (duration - elapsed) / 0.42)))
-    strength = rise * lower
+def nicholas_listening_strength(elapsed: float, release_elapsed: float | None = None) -> float:
+    if elapsed < 0:
+        return 0.0
+    rise = _smooth(min(1.0, elapsed / 0.32))
+    lower = (1.0 if release_elapsed is None else
+             1.0 - _smooth(max(0.0, min(1.0, release_elapsed / 0.42))))
+    return rise * lower
+
+
+def nicholas_listening_pose(pose: Pose, elapsed: float, duration: float,
+                           release_elapsed: float | None = None) -> None:
+    strength = nicholas_listening_strength(elapsed, release_elapsed)
     pose.hands = ((-23.5, -49.0),
                   (23.5 + 12.5 * strength, -49.0 - 73.0 * strength))
     pose.hand_shape = ("rest", "palm" if strength > 0.25 else "open")
@@ -4940,6 +4948,7 @@ class Pet(QWidget):
         if name == "wake_ack":
             self._wake_ack_t0 = now
             self._wake_ack_duration = float(dur if dur is not None else ACT_DUR["wake_ack"][0])
+            self._wake_ack_released_at = None
             log.info("Nicholas wake name acknowledged: right-hand gesture started")
         lo, hi = ACT_DUR.get(name, (3, 3))
         self.act_dur = dur if dur is not None else random.uniform(lo, hi)
@@ -5645,6 +5654,8 @@ class Pet(QWidget):
         if self._lap_busy():                         # кладёт/поднимает ноутбук — занятие ждёт
             self.act_t0 += dt_
             return
+        if a == "wake_ack" and getattr(self, "_wake_ack_released_at", None) is None:
+            return
         if now - self.act_t0 >= self.act_dur:
             if self.act.get("then") == "greet":          # пришёл с улицы — теперь поздороваться
                 if a == "brush":
@@ -5679,6 +5690,16 @@ class Pet(QWidget):
                 self.start("happy", 1.2)
             else:
                 self.choose_next()
+
+    def release_wake_ack(self) -> None:
+        started = getattr(self, "_wake_ack_t0", None)
+        if started is None or getattr(self, "_wake_ack_released_at", None) is not None:
+            return
+        now = time.monotonic()
+        self._wake_ack_released_at = now
+        if self.activity == "wake_ack":
+            self.act_dur = min(self.act_dur, now - self.act_t0 + 0.45)
+        self.update()
 
     def _move(self, dt_: float, now: float) -> None:
         a = self.activity
@@ -6441,7 +6462,10 @@ class Pet(QWidget):
             pose.bob += math.sin(now * 6) * 0.8
             fx.append("notes")
         elif a == "wake_ack":
-            nicholas_listening_pose(pose, t, self.act_dur)
+            release_at = getattr(self, "_wake_ack_released_at", None)
+            nicholas_listening_pose(
+                pose, t, self.act_dur, None if release_at is None else now - release_at
+            )
         elif a == "wave":
             w = math.sin(now * 14) * 4
             pose.hands = (L, (33.0 + w * 0.5, -112.0 + abs(w) * 0.4))
@@ -6816,13 +6840,13 @@ class Pet(QWidget):
                 tgt[1] = [19.0 + 5.0 * w1, -60.0 - 10.0 * w2]
                 pose.hand_shape = (pose.hand_shape[0], "open")
         wake_started = getattr(self, "_wake_ack_t0", -1e9)
-        wake_duration = getattr(self, "_wake_ack_duration", 0.0)
+        wake_released = getattr(self, "_wake_ack_released_at", None)
         wake_elapsed = now - wake_started
-        wake_active = 0.0 <= wake_elapsed < wake_duration
+        strength = nicholas_listening_strength(
+            wake_elapsed, None if wake_released is None else now - wake_released
+        )
+        wake_active = strength > 0.0
         if wake_active:
-            rise = _smooth(min(1.0, wake_elapsed / 0.32))
-            lower = _smooth(min(1.0, (wake_duration - wake_elapsed) / 0.42))
-            strength = rise * lower
             tgt[1] = [23.5 + 12.5 * strength, -49.0 - 73.0 * strength]
             pose.hand_shape = (pose.hand_shape[0], "palm" if strength > 0.25 else "open")
             pose.eyes = "open"
@@ -8773,6 +8797,7 @@ def install_nicholas_wake_assets() -> None:
 class NicholasWakeListener(QObject):
     #НП: Qt-сигналы передают результат из отдельного потока только в основной GUI.
     acknowledged = Signal()
+    recording_finished = Signal()
     detected = Signal(object, str)
     notice = Signal(str)
     installed = Signal(str)
@@ -8880,10 +8905,14 @@ class NicholasWakeListener(QObject):
                         early_ack = True
                         self.acknowledged.emit()
 
-                wav = _nicholas_record_microphone(
-                    stop, self.app.state.get("mic_sensitivity", "normal"),
-                    on_chunk=process_audio_chunk
-                )
+                try:
+                    wav = _nicholas_record_microphone(
+                        stop, self.app.state.get("mic_sensitivity", "normal"),
+                        on_chunk=process_audio_chunk
+                    )
+                finally:
+                    if early_ack:
+                        self.recording_finished.emit()
                 if stop.is_set():
                     break
                 if not wav or recognizer is None:
@@ -11685,6 +11714,7 @@ class NicholasApp(QObject):
         self.wake = NicholasWakeListener(self)
         self._wake_gesture_early = False
         self.wake.acknowledged.connect(self._on_wake_acknowledged)
+        self.wake.recording_finished.connect(self._on_wake_recording_finished)
         self.wake.observed.connect(self._on_wake_observed)
         self.wake.detected.connect(self._on_wake_detected)
         self.wake.notice.connect(self._on_wake_error)
@@ -11943,11 +11973,17 @@ class NicholasApp(QObject):
             self.pet.start("wake_ack", 2.4)
             self.pet.update()
 
+    def _on_wake_recording_finished(self):
+        if self._wake_gesture_early:
+            self.pet.release_wake_ack()
+
     def _on_wake_observed(self, heard_name):
         if not heard_name:
+            self.pet.release_wake_ack()
             self._wake_gesture_early = False
 
     def _on_wake_error(self, message):
+        self.pet.release_wake_ack()
         self._wake_gesture_early = False
         if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
             return
@@ -11965,9 +12001,10 @@ class NicholasApp(QObject):
         self.wake._reset_failures()
         self.wake.pause()
         pet = getattr(self, "pet", None)
-        if pet is not None and not self._wake_gesture_early:
-            pet.start("wake_ack", 2.4)
-            pet.update()
+        if pet is not None:
+            if not self._wake_gesture_early:
+                pet.start("wake_ack", 2.4)
+            pet.release_wake_ack()
         self._wake_gesture_early = False
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
