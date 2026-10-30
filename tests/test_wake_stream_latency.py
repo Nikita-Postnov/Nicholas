@@ -97,6 +97,17 @@ class WakeStreamingTests(unittest.TestCase):
         ]
         self.assertEqual(len(callback), 1)
 
+    def test_streaming_uses_short_buffers_without_changing_chat_capture(self):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8-sig"))
+        capture = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_nicholas_record_microphone"
+        )
+        body = ast.unparse(capture)
+        self.assertIn("rate // (10 if on_chunk is not None else 4)", body)
+        self.assertIn("6 if on_chunk is not None else 4", body)
+        self.assertIn("50 if on_chunk is not None else 100", body)
+
     def test_listener_reuses_loaded_model_and_queues_early_signal(self):
         tree = ast.parse(SOURCE.read_text(encoding="utf-8-sig"))
         listener = next(
