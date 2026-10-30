@@ -12,15 +12,15 @@ def endpoint():
     return ns["nicholas_speech_endpoint"]
 
 class SilenceEndpointTests(unittest.TestCase):
-    def test_speech_ends_after_one_second_of_silence(self):
+    def test_speech_ends_after_half_second_of_silence(self):
         done = endpoint()
-        self.assertFalse(done(0.0, 0.7, 1.39))
-        self.assertTrue(done(0.0, 0.7, 1.41))
+        self.assertFalse(done(0.0, 0.7, 1.19))
+        self.assertTrue(done(0.0, 0.7, 1.21))
 
     def test_does_not_stop_before_speech_or_on_short_pause(self):
         done = endpoint()
         self.assertFalse(done(0.0, None, 9.0))
-        self.assertFalse(done(0.0, 2.0, 2.6))
+        self.assertFalse(done(0.0, 2.0, 2.4))
         self.assertFalse(done(0.0, 0.1, 0.8))
 
     def test_recorder_uses_silence_endpoint(self):
