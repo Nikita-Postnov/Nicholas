@@ -54,6 +54,7 @@ class FakeDialog:
         self.transcript = FakeWidget()
         self.edit = FakeWidget()
         self.microphone = Mock()
+        self.hide = Mock()
         self.resumes = 0
 
     def _resume_voice(self):
