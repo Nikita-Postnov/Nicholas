@@ -1,0 +1,33 @@
+name: Nicholas wake hand pose
+
+on:
+  push:
+    branches:
+      - main
+      - fix/wake-right-hand-listening-20261030
+    paths:
+      - Nicholas.py
+      - test_nicholas_wake_right_hand.py
+      - .github/workflows/wake-right-hand.yml
+  pull_request:
+    paths:
+      - Nicholas.py
+      - test_nicholas_wake_right_hand.py
+      - .github/workflows/wake-right-hand.yml
+
+jobs:
+  wake-hand:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Syntax check
+        run: python -m py_compile Nicholas.py
+      - name: Test wake reaction
+        run: python -m unittest -v test_nicholas_wake_right_hand.py
