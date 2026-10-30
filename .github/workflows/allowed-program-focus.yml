@@ -16,4 +16,4 @@ jobs:
       - name: Compile Nicholas
         run: python -m py_compile Nicholas.py
       - name: Test allowed program focus
-        run: python -m unittest -v test_allowed_program_focus.py
+        run: python -m unittest -v test_allowed_program_focus.py test_program_foreground.py test_approved_voice_launch_no_confirm.py tests.test_nicholas_allowed_apps
