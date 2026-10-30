@@ -130,15 +130,15 @@ class TestWakeErrorRecovery(unittest.TestCase):
         self.on_error(self.app, "Микрофон занят")
         self.assertEqual(self.app.wake._fails, 1)
         self.assertFalse(self.app.wake.failed)
-        self.assertEqual(FakeTimer.scheduled[0][0], 30000)
+        self.assertEqual(FakeTimer.scheduled[0][0], 15000)
         self.assertGreater(self.app.wake._retry_at, time.monotonic())
 
-    def test_five_consecutive_errors_continue_retry_with_capped_delay(self):
-        for _ in range(5):
+    def test_six_consecutive_errors_continue_retry_with_capped_delay(self):
+        for _ in range(6):
             self.on_error(self.app, "Микрофон занят")
-        self.assertEqual(self.app.wake._fails, 5)
+        self.assertEqual(self.app.wake._fails, 6)
         self.assertFalse(self.app.wake.failed)
-        self.assertEqual(len(FakeTimer.scheduled), 5)
+        self.assertEqual(len(FakeTimer.scheduled), 6)
         self.assertEqual(FakeTimer.scheduled[-1][0], 300000)
         self.assertIn("Повторная попытка", self.app.wake.status)
         self.app.wake._reset_failures()
