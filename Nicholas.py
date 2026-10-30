@@ -10965,7 +10965,7 @@ def allowed_program_focus_for_phrase(text, entries):
     phrase = re.sub(r"\s+", " ", phrase).strip()
     phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     phrase = " ".join(phrase.split())
-    match = re.fullmatch(r"(?:переключись на|перейди в|покажи|покажи окно|верни|выведи окно|подними окно)\s+(.+)", phrase)
+    match = re.fullmatch(r"(?:переключись на|перейди в|покажи окно|покажи|верни|выведи окно|подними окно)\s+(.+)", phrase)
     if not match:
         match = re.fullmatch(r"(?:выведи|подними|перемести|верни)\s+(.+?)\s+на (?:первый|передний) план", phrase)
     if not match:
