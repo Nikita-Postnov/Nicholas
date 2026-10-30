@@ -8543,8 +8543,8 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                 break
         if not rate:
             raise OSError("Микрофон недоступен или доступ запрещён в настройках Windows")
-        size = (rate // 4) * 2
-        for _ in range(4):
+        size = (rate // (10 if on_chunk is not None else 4)) * 2
+        for _ in range(6 if on_chunk is not None else 4):
             buffer = ctypes.create_string_buffer(size)
             hdr = _NicholasWaveHeader()
             hdr.lpData = ctypes.addressof(buffer)
@@ -8564,7 +8564,7 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
         last_speech = None
         noise_floor = 100.0
         while not stop.is_set() and time.monotonic() - begin < 20.0:
-            kernel.WaitForSingleObject(event, 100)
+            kernel.WaitForSingleObject(event, 50 if on_chunk is not None else 100)
             for hdr, _buffer in headers:
                 if not (hdr.dwFlags & 0x00000001):
                     continue
@@ -8856,8 +8856,6 @@ class NicholasWakeListener(QObject):
             if vendor not in sys.path:
                 sys.path.insert(0, vendor)
             from vosk import KaldiRecognizer, Model, SetLogLevel
-            import io
-            import wave
             SetLogLevel(-1)
             model = self._model
             if model is None:
