@@ -82,18 +82,25 @@ class NicholasWakeRightHandTests(unittest.TestCase):
         self.assertEqual(len(start_calls), 1)
 
         pet_class = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
-                         and any(isinstance(part, ast.FunctionDef) and part.name == "build_pose"
+                         and any(isinstance(part, ast.FunctionDef) and part.name == "_finish_hands"
                                  for part in node.body))
-        pose = next(node for node in pet_class.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "build_pose")
+        hands = next(node for node in pet_class.body
+                     if isinstance(node, ast.FunctionDef) and node.name == "_finish_hands")
         listens = [
-            node for node in ast.walk(pose)
-            if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name)
-            and node.left.id == "a" and len(node.comparators) == 1
-            and isinstance(node.comparators[0], ast.Constant)
-            and node.comparators[0].value == "wake_ack"
+            node for node in ast.walk(hands)
+            if isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name) and node.test.left.id == "a"
+            and len(node.test.comparators) == 1
+            and isinstance(node.test.comparators[0], ast.Constant)
+            and node.test.comparators[0].value == "wake_ack"
         ]
         self.assertEqual(len(listens), 1)
+        targets = [
+            node for node in ast.walk(listens[0])
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "wake_ack_hand"
+        ]
+        self.assertEqual(len(targets), 1)
 
     def test_hand_shape_and_spring_are_registered(self):
         constants = {
