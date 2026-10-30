@@ -70,6 +70,7 @@ class CloseWindowCommandTests(unittest.TestCase):
             "Закрой окно Хрома": "хром",
             "Закрой блокнот": "блокнот",
             "Закрой окно Telegram": "telegram",
+            "Закрой Заметки": "заметки",
             "Закрой окно гугл хрома": "гугл хром",
             "Закрой приложение Choice": "choice",
             "Закрой окно Бухгалтерия предприятия": "бухгалтерия предприятия",
@@ -106,6 +107,14 @@ class CloseWindowCommandTests(unittest.TestCase):
         self.assertEqual(
             self.user32.PostMessageW.argtypes[0], ctypes.c_void_p
         )
+
+    def test_notes_application_can_close_but_npcore_notes_cannot(self):
+        self.env["available_windows_targets"].return_value = [
+            (55, "np_notes.exe", "Заметки", "D:\\Apps\\np_notes.exe"),
+        ]
+        self.close("Закрой Заметки")
+        self.user32.PostMessageW.assert_called_once_with(55, 0x0010, 0, 0)
+        self.assertIsNone(self.parse("Закрой мои заметки"))
 
     def test_close_chrome_matches_executable_over_title(self):
         self.env["available_windows_targets"].return_value = [
