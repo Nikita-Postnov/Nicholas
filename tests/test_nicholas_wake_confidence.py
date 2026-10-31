@@ -118,6 +118,17 @@ class NicholasWakeConfidenceTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertFalse(verify("николас", [entry]))
 
+    def test_nicholas_does_not_reawaken_from_own_voice_when_chat_is_open(self):
+        speaker = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
+                       and node.name == "NicholasSpeech")
+        speak = next(node for node in speaker.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "speak")
+        source = ast.unparse(speak)
+        self.assertIn("if wake is not None and (not wake.paused)", source)
+        self.assertNotIn("chat is None and (not wake.paused)", source)
+        self.assertIn("wake.pause()", source)
+        self.assertIn("self.wake_paused = True", source)
+
     def test_audio_pipeline_requires_verified_name_before_activating(self):
         wake = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
                     and node.name == "NicholasWakeListener")
