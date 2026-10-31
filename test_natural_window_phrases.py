@@ -19,6 +19,14 @@ class NaturalWindowPhrasesTests(unittest.TestCase):
         self.assertEqual(parse("Разверни это окно"), "window_maximize")
         self.assertEqual(parse("Восстанови это окно"), "window_restore")
 
+    def test_additional_natural_window_actions(self):
+        self.assertEqual(parse("Убери окно с экрана"), "window_minimize")
+        self.assertEqual(parse("Спрячь текущее окно"), "window_minimize")
+        self.assertEqual(parse("Сверни программу"), "window_minimize")
+        self.assertEqual(parse("Закрой программу"), "window_close")
+        self.assertEqual(parse("Сделай окно на весь экран"), "window_maximize")
+        self.assertEqual(parse("Верни обычный вид окна"), "window_restore")
+
     def test_compounds_and_negation_rejected(self):
         self.assertIsNone(parse("Не сворачивай это окно"))
         self.assertIsNone(parse("Сверни это окно и выключи компьютер"))
