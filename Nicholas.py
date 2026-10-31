@@ -8653,6 +8653,34 @@ def contains_nicholas_wake(phrase: str) -> bool:
     ))
 
 
+def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) -> bool:
+    if not contains_nicholas_wake(phrase) or not isinstance(words, list):
+        return False
+    for index, entry in enumerate(words[:3]):
+        if not isinstance(entry, dict):
+            return False
+        word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?;:")
+        if index == 0 and word in ("эй", "слушай"):
+            continue
+        if word != "николас":
+            return False
+        confidence = entry.get("conf")
+        start = entry.get("start")
+        end = entry.get("end")
+        return (
+            type(confidence) in (int, float)
+            and type(start) in (int, float)
+            and type(end) in (int, float)
+            and math.isfinite(confidence)
+            and math.isfinite(start)
+            and math.isfinite(end)
+            and min_confidence <= confidence <= 1.0
+            and 0.0 <= start < end
+            and 0.14 <= end - start <= 1.8
+        )
+    return False
+
+
 class WakeWordEvidence:
     def __init__(self):
         self.hits = 0
@@ -8678,9 +8706,15 @@ class WakeWordEvidence:
 def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bool]:
     if recognizer.AcceptWaveform(pcm):
         result = json.loads(recognizer.Result())
-        return result, contains_nicholas_wake(str(result.get("text") or ""))
+        return result, verified_nicholas_wake(
+            str(result.get("text") or ""), result.get("result"), min_confidence=0.86
+        )
     partial = json.loads(recognizer.PartialResult())
-    return None, contains_nicholas_wake(str(partial.get("partial") or ""))
+    return None, verified_nicholas_wake(
+        str(partial.get("partial") or ""),
+        partial.get("partial_result"),
+        min_confidence=0.94,
+    )
 
 
 def remaining_nicholas_command(phrase: str) -> str:
@@ -8929,6 +8963,7 @@ class NicholasWakeListener(QObject):
                     if recognizer is None:
                         recognizer = KaldiRecognizer(model, rate)
                         recognizer.SetWords(True)
+                        recognizer.SetPartialWords(True)
                     result, heard_name = nicholas_wake_stream_result(recognizer, pcm)
                     if result is not None:
                         segments.append(str(result.get("text") or ""))
@@ -8955,7 +8990,7 @@ class NicholasWakeListener(QObject):
                 words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
-                heard_name = contains_nicholas_wake(phrase)
+                heard_name = verified_nicholas_wake(phrase, words)
                 self.observed.emit(heard_name)
                 if not heard_name:
                     self.healthy.emit()
