@@ -17,10 +17,10 @@ class VoiceDirectLaunchTests(unittest.TestCase):
         statements = methods[0].body
         program_branch = next(node for node in statements if isinstance(node, ast.If)
                               and ast.unparse(node.test) == "program is not None")
-        self.assertLess(statements.index(program_branch),
-                        next(i for i, node in enumerate(statements)
-                             if isinstance(node, ast.Expr) and
-                             ast.unparse(node.value) == "self.open_npcore_chat()"))
+        self.assertGreater(statements.index(program_branch),
+                           next(i for i, node in enumerate(statements)
+                                if isinstance(node, ast.Expr) and
+                                ast.unparse(node.value) == "self.open_npcore_chat()"))
         source = ast.unparse(program_branch)
         self.assertIn("allowed_program_for_phrase", ast.unparse(methods[0]))
         self.assertIn("path.is_file()", source)

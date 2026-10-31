@@ -9424,20 +9424,20 @@ WINDOWS_PC_PHRASES = {
     "window_minimize": (
         "сверни текущее окно", "сверни активное окно", "сверни последнее окно",
         "сверни открытое окно", "сверни окно", "сверни это окно", "убери это окно",
-        "минимизируй окно",
+        "минимизируй окно", "убери окно с экрана", "спрячь текущее окно", "сверни программу",
     ),
     "window_close": (
         "закрой активное окно", "закрой текущее окно", "закрой открытое окно",
         "закрой это окно", "закрой окно", "закрыть активное окно",
-        "закрыть текущее окно", "закрыть окно",
+        "закрыть текущее окно", "закрыть окно", "закрой программу",
     ),
     "window_maximize": (
         "разверни текущее окно", "разверни активное окно",
-        "разверни последнее окно", "разверни это окно", "увеличь окно на весь экран",
+        "разверни последнее окно", "разверни это окно", "увеличь окно на весь экран", "сделай окно на весь экран",
     ),
     "window_restore": (
         "восстанови окно", "восстанови это окно", "верни обычный размер окна",
-        "верни размер окна",
+        "верни размер окна", "верни обычный вид окна",
     ),
     "focus_browser": (
         "переключись на браузер", "покажи браузер", "верни браузер",
@@ -10607,7 +10607,7 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Whisper распознал постороннюю фразу о субтитрах. Команда не отправлена. Повтори запрос.")
             return
         self.edit.setPlainText(text)
-        if self._resolve_close_clarification(text, is_voice=True):
+        if getattr(self, "_resolve_close_clarification", lambda *args, **kwargs: False)(text, is_voice=True):
             return
         if self._handle_pc_command(text, is_voice=True):
             return
@@ -10904,7 +10904,7 @@ class NPCoreChatDialog(QDialog):
                     "\nТы" + (" (голос)" if is_voice else "") + ": " + text
                     + "\nНиколас: " + focus_result)
                 self.edit.clear()
-                if focus_result.startswith("Переключился на «") and not self._wake_visible_session:
+                if focus_result.startswith("Переключился на «") and not getattr(self, "_wake_visible_session", False):
                     QTimer.singleShot(0, self.hide)
                 else:
                     self._resume_voice()
@@ -10971,7 +10971,7 @@ class NPCoreChatDialog(QDialog):
             return True
         finally:
             self._voice_action = False
-            if completed and not self._wake_visible_session and (action in ("terminal", "focus_terminal")
+            if completed and not getattr(self, "_wake_visible_session", False) and (action in ("terminal", "focus_terminal")
                               or (is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"))):
                 #НП: Терминал не перекрывается диалогом, голосовое прослушивание имени возобновится.
                 QTimer.singleShot(0, self.hide)
@@ -10989,7 +10989,7 @@ class NPCoreChatDialog(QDialog):
         if not text:
             self.status.setText("Сначала скажи фразу в микрофон или напиши её в поле ввода")
             return
-        if self._resolve_close_clarification(text, is_voice=False):
+        if getattr(self, "_resolve_close_clarification", lambda *args, **kwargs: False)(text, is_voice=False):
             return
         if self._handle_pc_command(text, is_voice=False):
             return
@@ -12706,7 +12706,6 @@ class NicholasApp(QObject):
                     pet.say("status", force=True, report=focus_result)
                 self.wake.resume()
                 return
-        self.open_npcore_chat()
         dlg = self._npcore_chat
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
                            "🎙 Услышал «Николас». Проверяю команду…")
