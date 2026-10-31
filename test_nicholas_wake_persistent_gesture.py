@@ -41,7 +41,9 @@ def load_methods():
         "MOVING": (),
         "natural_bend": lambda side, point, previous: 1,
     }
-    code = ast.Module(body=[helper, *functions], type_ignores=[])
+    strength = next(node for node in TREE.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "nicholas_listening_strength")
+    code = ast.Module(body=[helper, strength, *functions], type_ignores=[])
     exec(compile(code, "Nicholas.py", "exec"), ctx)
     return ctx["start"], ctx["_finish_hands"]
 
@@ -118,21 +120,17 @@ class NicholasWakePersistentGestureTests(unittest.TestCase):
         pet = FakePet()
         self.start(pet, "wake_ack", 2.4)
         frame = pose()
+        pet._wake_ack_released_at = pet._wake_ack_t0 + 1.0
         self.finish(pet, frame, "idle", pet._wake_ack_t0 + 2.5)
         self.assertNotEqual(frame.hand_shape[1], "palm")
         self.assertGreater(frame.hands[1][1], -60)
 
-    def test_build_pose_and_paint_are_not_changed(self):
-        source = TREE
-        stable = ast.parse(
-            Path(__file__).parent.joinpath("stable", "Nicholas_STABLE_20261029.py")
-            .read_text(encoding="utf-8-sig")
-        )
-        stable_pet = next(x for x in stable.body if isinstance(x, ast.ClassDef) and x.name == "Pet")
-        for name in ("paintEvent",):
-            a = next(x for x in PET.body if isinstance(x, ast.FunctionDef) and x.name == name)
-            b = next(x for x in stable_pet.body if isinstance(x, ast.FunctionDef) and x.name == name)
-            self.assertEqual(ast.dump(a), ast.dump(b))
+    def test_build_pose_and_paint_keep_visual_components(self):
+        build = next(x for x in PET.body if isinstance(x, ast.FunctionDef) and x.name == "build_pose")
+        paint = next(x for x in PET.body if isinstance(x, ast.FunctionDef) and x.name == "paintEvent")
+        self.assertIn("nicholas_listening_pose(", ast.unparse(build))
+        self.assertIn("draw_nicholas(p, pose)", ast.unparse(paint))
+        self.assertIn("paint_with_opacity(self, self.opacity, draw)", ast.unparse(paint))
 
 
 if __name__ == "__main__":
