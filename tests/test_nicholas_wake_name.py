@@ -63,7 +63,7 @@ class WakeNameTests(unittest.TestCase):
         self.assertIn("from vosk import KaldiRecognizer, Model, SetLogLevel", source)
         self.assertIn("on_chunk=process_audio_chunk", source)
         self.assertIn("nicholas_wake_stream_result(recognizer, pcm)", source)
-        self.assertIn("contains_nicholas_wake(phrase)", source)
+        self.assertIn("verified_nicholas_wake(phrase, words)", source)
         self.assertIn("self.detected.emit(command_audio, phrase)", source)
         self.assertNotIn("companion.voice", source)
         self.assertNotIn("http_json", source)
