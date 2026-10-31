@@ -9664,9 +9664,11 @@ def find_visible_window(target: str, candidates, allowed_programs=()):
              and window_class.casefold() in WINDOW_PACKAGED_CLASSES)
         )
         localized_exact_title = caption in WINDOW_LOCALIZED_TITLES.get(query, ())
-        localized_app_title = (
-            localized_exact_title and exe not in WINDOW_BROWSER_IMAGES
-        )
+        if query in WINDOW_LOCALIZED_TITLES and (
+                exe in WINDOW_BROWSER_IMAGES or
+                (localized_exact_title and not exe and not packaged)):
+            continue
+        localized_app_title = localized_exact_title and exe not in WINDOW_BROWSER_IMAGES
         score = 0
         if path and isinstance(path, str) and ntpath.normcase(path) in image_paths:
             score = 120
