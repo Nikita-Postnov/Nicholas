@@ -10044,7 +10044,7 @@ class NicholasSpeech(QObject):
             chat.microphone.stop(cancel=True)
             chat._voice_running = False
         wake = getattr(self.app, "wake", None)
-        if wake is not None and chat is None and not wake.paused:
+        if wake is not None and not wake.paused:
             wake.pause()
             self.wake_paused = True
         encoded_text = base64.b64encode(spoken.encode("utf-8")).decode("ascii")
