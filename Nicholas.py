@@ -8821,7 +8821,8 @@ def nicholas_quick_local_phrase(phrase: str) -> bool:
         return False
     action = parse_windows_pc_command(command)
     return ((action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM)
-            or requested_window_close_target(command) is not None)
+            or requested_window_close_target(command) is not None
+            or requested_named_window_action(command) is not None)
 
 
 def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
@@ -9970,8 +9971,18 @@ def execute_named_window_action(action: str, target: str, allowed_programs=()):
     if not IS_WIN:
         return "Управление окнами доступно только в Windows"
     try:
+        candidates = available_windows_targets()
+        approved_names = {
+            n for program in normalize_allowed_programs(allowed_programs)
+            for n in (program["name"].casefold().replace("ё", "е"),
+                      *program.get("aliases", []))
+        }
+        if name not in WINDOW_NAME_ALIASES and name not in approved_names:
+            candidates = [item for item in candidates
+                          if len(item) >= 2 and str(item[1]).casefold()
+                          not in WINDOW_BROWSER_IMAGES]
         hwnd, title, problem = find_visible_window(
-            name, available_windows_targets(), allowed_programs
+            name, candidates, allowed_programs
         )
     except (OSError, ValueError) as exc:
         return "Не удалось получить список окон: " + str(exc)[:140]
@@ -9987,10 +9998,10 @@ def execute_named_window_action(action: str, target: str, allowed_programs=()):
             if action == "window_close":
                 if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
                     return "Windows отказала в закрытии окна"
-            elif not user32.ShowWindowAsync(hwnd, {
+            else:
+                user32.ShowWindowAsync(hwnd, {
                     "window_minimize": 6, "window_maximize": 3,
-                    "window_restore": 9}[action]):
-                return "Windows не удалось изменить состояние окна"
+                    "window_restore": 9}[action])
     except (OSError, ValueError) as exc:
         return "Ошибка управления окном: " + str(exc)[:140]
     verb = {
