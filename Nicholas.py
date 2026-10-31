@@ -3346,7 +3346,7 @@ DEFAULT_STATE = {
     "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
-    "opacity": 1.0, "hover_solid": False, "click_through": True, "transparency_mode": False,  # изначально полностью непрозрачный
+    "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
     "x_frac": 0.82, "first_seen": "", "energy": 80.0, "mood": 65.0, "saved_at": 0.0,
@@ -4623,9 +4623,9 @@ class Pet(QWidget):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                          | Qt.WindowType.NoDropShadowWindowHint
-                         | (Qt.WindowType.WindowTransparentForInput if state.get("click_through", True) else Qt.WindowType(0)))
+                         | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(state.get("click_through", True)))
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)                      # брось на него текст — запишет в NPCore
         self._drag_text_t = 0.0
@@ -5484,7 +5484,6 @@ class Pet(QWidget):
 
     # ── мышь ─────────────────────────────────────────────────────────────
     def mousePressEvent(self, e) -> None:
-        log.info('Nicholas mousePressEvent: button=%s click_through=%s', int(e.button().value), self.st.get('click_through', True))
         if e.button() == Qt.MouseButton.LeftButton:
             self.press_pos = e.globalPosition()
             px, py = self._palm_on_screen()
@@ -6814,12 +6813,6 @@ class Pet(QWidget):
             if a != "warm_hands" and pose.eyes == "open":
                 pose.eyes = "wide"
         self._lap_attach(pose)
-        if (self._hover_paused and not self.dragging and not self.airborne
-                and a in ('idle', 'whistle', 'walk', 'chase', 'lean_go')):
-            pose.side = False
-            pose.walk = None
-            pose.run = False
-            pose.look = (0.0, -0.1)
         pose = self._turn_view(pose, now)
         self._apply_inertia(pose, now)
         if self.look_cfg.get("rain") and self.activity == "umbrella" and not pose.side:
@@ -13016,11 +13009,6 @@ class NicholasApp(QObject):
         transparency.setChecked(bool(st.get("transparency_mode", False)))
         transparency.setToolTip("Выключено: Николас полностью непрозрачный. Включено: 50%, под курсором — 100%.")
         transparency.toggled.connect(self._toggle_transparency)
-        click_through = settings.addAction("Пропускать клики")
-        click_through.setCheckable(True)
-        click_through.setChecked(bool(st.get("click_through", True)))
-        click_through.setToolTip("Включено: клики проходят к окнам под Николасом; перемещение — Ctrl + левая кнопка. Выключено: Николас принимает клики мыши.")
-        click_through.toggled.connect(self._toggle_click_through)
         size = settings.addMenu("Размер")
         g2 = QActionGroup(size)
         for key, name in (("S", "Маленький"), ("M", "Обычный"), ("L", "Большой")):
@@ -13353,63 +13341,6 @@ class NicholasApp(QObject):
         self.state[key] = value
         save_state(self.state)
         self.pet._refresh_look()
-
-    def _toggle_click_through(self, enabled: bool) -> None:
-        enabled = bool(enabled)
-        self.state["click_through"] = enabled
-        save_state(self.state)
-        QTimer.singleShot(0, lambda: self._apply_click_through(enabled))
-
-    def _apply_click_through(self, enabled: bool) -> None:
-        if bool(self.state.get("click_through", True)) != enabled:
-            return
-        pet = self.pet
-        was_visible = pet.isVisible()
-        pet.hide()
-        flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
-                 | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
-                 | Qt.WindowType.NoDropShadowWindowHint)
-        if enabled:
-            flags |= Qt.WindowType.WindowTransparentForInput
-        pet.setWindowFlags(flags)
-        pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
-        pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)
-        if not enabled:
-            pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, False)
-        if was_visible:
-            pet.show()
-            pet._keep_on_top()
-        if IS_WIN:
-            QTimer.singleShot(100, lambda: self._sync_click_through_native(enabled))
-
-    def _sync_click_through_native(self, enabled: bool) -> None:
-        if not IS_WIN or bool(self.state.get("click_through", True)) != enabled:
-            return
-        pet = self.pet
-        hwnd = int(pet.winId())
-        user32 = ctypes.windll.user32
-        getter = user32.GetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.GetWindowLongW
-        setter = user32.SetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.SetWindowLongW
-        getter.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        getter.restype = ctypes.c_ssize_t
-        setter.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
-        setter.restype = ctypes.c_ssize_t
-        previous = getter(hwnd, -20)
-        mask = 0x00000020
-        expected = (previous | mask) if enabled else (previous & ~mask)
-        if previous != expected:
-            setter(hwnd, -20, expected)
-        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
-                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-        user32.SetWindowPos.restype = ctypes.c_int
-        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
-        actual = getter(hwnd, -20)
-        log.info("Nicholas click-through: enabled=%s hwnd=%s exstyle=0x%08X transparent=%s",
-                 enabled, hwnd, actual & 0xFFFFFFFF, bool(actual & mask))
-        log.info("Nicholas input Qt: flag=%s attribute=%s visible=%s hwnd=%s",
-                 bool(pet.windowFlags() & Qt.WindowType.WindowTransparentForInput),
-                 pet.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
-                 pet.isVisible(), int(pet.winId()))
 
     def _toggle_transparency(self, enabled: bool) -> None:
         enabled = bool(enabled)
