@@ -10505,7 +10505,7 @@ class NPCoreChatDialog(QDialog):
         self._conversation_until = time.monotonic() + 30.0
         self._wake_visible_session = True
         self.app.wake.pause()
-        self._conversation_tick(self._conversation_generation)
+        QTimer.singleShot(0, lambda: self._conversation_tick(self._conversation_generation))
 
     def _conversation_tick(self, generation):
         if generation != self._conversation_generation or not self._conversation_until:
@@ -10573,6 +10573,9 @@ class NPCoreChatDialog(QDialog):
 
     def toggle_voice(self):
         if self._voice_auto:
+            if self._conversation_until:
+                self.end_continuous_session()
+                return
             self._voice_auto = False
             if self._voice_running:
                 self.microphone.stop(cancel=False)
