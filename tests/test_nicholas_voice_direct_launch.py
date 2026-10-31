@@ -26,7 +26,7 @@ class VoiceDirectLaunchTests(unittest.TestCase):
         self.assertIn("path.is_file()", source)
         self.assertIn("path.is_symlink()", source)
         self.assertIn("shell=False", source)
-        self.assertIn("self.wake.resume()", source)
+        self.assertIn("self._npcore_chat._resume_voice()", source)
         self.assertTrue(any(isinstance(node, ast.Return) for node in program_branch.body))
 
 
