@@ -222,6 +222,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
 
     def _load_wake_method(self):
         ns = dict(self.ns)
+        ns["time"] = __import__("time")
         ns["allowed_program_for_phrase"] = lambda phrase, entries: None
         ns["allowed_program_focus_for_phrase"] = lambda phrase, entries: None
         ns["close_visible_window_command"] = lambda phrase, entries: None
