@@ -140,6 +140,27 @@ class StrictWakeGatingTests(unittest.TestCase):
         self.assertIn("self.app.wake.pause()", start_voice)
         self.assertIn("self.app.wake.resume()", captured)
 
+    def test_voice_capture_is_one_shot_even_when_auto_mode_was_enabled(self):
+        code = get_method_source("NPCoreChatDialog", "_voice_captured")
+        self.assertIn("self._voice_auto = False", code)
+        self.assertIn("self.app.wake.resume()", code)
+        self.assertLess(
+            code.index("self._voice_auto = False"),
+            code.index("self.app.companion.voice(wav)")
+        )
+
+    def test_completed_request_does_not_restart_microphone(self):
+        code = get_method_source("NPCoreChatDialog", "_resume_voice")
+        self.assertIn("self._voice_auto = False", code)
+        self.assertIn("self.app.wake.resume()", code)
+        self.assertNotIn("self._start_voice", code)
+        self.assertNotIn("singleShot", code)
+
+    def test_manual_arming_remains_available(self):
+        code = get_method_source("NPCoreChatDialog", "toggle_voice")
+        self.assertIn("self._start_voice()", code)
+        self.assertIn("self._voice_auto = True", code)
+
     def test_only_explicit_wake_arms_chat_for_voice(self):
         arm = get_method_source("NPCoreChatDialog", "activate_voice_after_wake")
         wake = get_method_source("NicholasApp", "_on_wake_detected")
