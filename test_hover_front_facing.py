@@ -11,17 +11,17 @@ def get_source(name):
 
 class HoverFrontFacingTests(unittest.TestCase):
     def test_hover_forces_front_pose(self):
-        src = get_source("_build_pose")
+        src = get_source("build_pose")
         self.assertIn("self._hover_paused", src)
         self.assertIn("pose.side = False", src)
         self.assertIn("pose.look = (0.0, -0.1)", src)
 
     def test_facing_is_computed_before_transition(self):
-        src = get_source("_build_pose")
+        src = get_source("build_pose")
         self.assertLess(src.index("pose.side = False"), src.index("self._turn_view(pose, now)"))
 
     def test_drag_and_airborne_not_overridden(self):
-        src = get_source("_build_pose")
+        src = get_source("build_pose")
         self.assertIn("not self.dragging", src)
         self.assertIn("not self.airborne", src)
 
