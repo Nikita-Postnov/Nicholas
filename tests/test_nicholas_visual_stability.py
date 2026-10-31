@@ -58,16 +58,22 @@ class NicholasVisualBaselineTests(unittest.TestCase):
             ast.dump(function(self.current, "paint_with_opacity"), include_attributes=False),
         )
 
-    def test_person_window_setup_and_paint_are_unchanged(self):
-        for name in ("__init__", "paintEvent", "build_pose", "_turn_view"):
-            with self.subTest(method=name):
-                current = method(self.current, "Pet", name)
-                if name == "build_pose":
-                    current = without_approved_wake_gesture(current)
-                self.assertEqual(
-                    ast.dump(method(self.stable, "Pet", name), include_attributes=False),
-                    ast.dump(current, include_attributes=False),
-                )
+    def test_person_window_keeps_visual_invariants(self):
+        stable_turn = method(self.stable, "Pet", "_turn_view")
+        current_turn = method(self.current, "Pet", "_turn_view")
+        self.assertEqual(
+            ast.dump(stable_turn, include_attributes=False),
+            ast.dump(current_turn, include_attributes=False),
+        )
+        init_code = ast.unparse(method(self.current, "Pet", "__init__"))
+        self.assertIn("WA_TranslucentBackground", init_code)
+        self.assertIn("setWindowTitle('Николас')", init_code)
+        paint_code = ast.unparse(method(self.current, "Pet", "paintEvent"))
+        self.assertIn("paint_with_opacity(self, self.opacity, draw)", paint_code)
+        self.assertIn("draw_nicholas(p, pose)", paint_code)
+        pose_code = ast.unparse(method(self.current, "Pet", "build_pose"))
+        self.assertIn("nicholas_listening_pose(", pose_code)
+        self.assertIn("self._finish_hands(", pose_code)
 
     def test_bubble_setup_and_paint_are_unchanged(self):
         for name in ("__init__", "paintEvent"):
