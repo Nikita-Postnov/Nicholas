@@ -9485,8 +9485,15 @@ def available_windows_targets():
     u.EnumWindows.argtypes = [enum_callback, vp]
     u.EnumWindows.restype = ctypes.c_bool
     u.GetWindowThreadProcessId.argtypes = [vp, ctypes.POINTER(ctypes.c_uint32)]
+    u.GetWindowThreadProcessId.restype = ctypes.c_uint32
+    u.IsWindowVisible.argtypes = [vp]
+    u.IsWindowVisible.restype = ctypes.c_bool
+    u.GetWindowLongW.argtypes = [vp, ctypes.c_int]
+    u.GetWindowLongW.restype = ctypes.c_long
     u.GetWindowTextLengthW.argtypes = [vp]
     u.GetWindowTextLengthW.restype = ctypes.c_int
+    u.GetWindowTextW.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_int]
+    u.GetWindowTextW.restype = ctypes.c_int
     u.GetClassNameW.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_int]
     u.GetClassNameW.restype = ctypes.c_int
     k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
@@ -9578,6 +9585,12 @@ WINDOW_LOCALIZED_TITLES = {
 
 WINDOW_PACKAGED_CLASSES = frozenset((
     "applicationframewindow", "winuidesktopwin32windowclass",
+    "windows.ui.core.corewindow",
+))
+
+WINDOW_BROWSER_IMAGES = frozenset((
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
+    "opera.exe", "vivaldi.exe",
 ))
 
 WINDOW_NAME_ALIASES = {
@@ -9632,21 +9645,23 @@ def find_visible_window(target: str, candidates, allowed_programs=()):
             (isinstance(window_class, str)
              and window_class.casefold() in WINDOW_PACKAGED_CLASSES)
         )
-        localized_exact_title = (
-            caption in WINDOW_LOCALIZED_TITLES.get(query, ())
-            and (packaged or exe in WINDOW_NAME_ALIASES.get(query, ()))
+        localized_exact_title = caption in WINDOW_LOCALIZED_TITLES.get(query, ())
+        localized_app_title = (
+            localized_exact_title and exe not in WINDOW_BROWSER_IMAGES
         )
         score = 0
         if path and isinstance(path, str) and ntpath.normcase(path) in image_paths:
             score = 120
         elif exe in aliases:
             score = 110
-        elif localized_exact_title:
+        elif localized_exact_title and (packaged or exe in aliases):
             score = 105
         elif query in (name, exe):
             score = 100
         elif caption == query:
             score = 90
+        elif localized_app_title:
+            score = 85
         elif re.search(r"(?<!\w)" + re.escape(query) + r"(?!\w)", caption):
             score = 60
         if score:
