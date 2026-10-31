@@ -8751,8 +8751,14 @@ def nicholas_partial_command_ready(phrase: str, words) -> bool:
         next_text = str(next_word.get("word") or "").casefold().replace("ё", "е")
         confidence = next_word.get("conf")
         start, end = next_word.get("start"), next_word.get("end")
+        wake_end = entry.get("end")
         return (
-            next_text == tokens[0]
+            type(wake_end) in (int, float)
+            and math.isfinite(wake_end)
+            and type(start) in (int, float)
+            and math.isfinite(start)
+            and 0.0 <= start - wake_end <= 1.8
+            and next_text == tokens[0]
             and type(confidence) in (int, float)
             and math.isfinite(confidence)
             and confidence >= 0.85
