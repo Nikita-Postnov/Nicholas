@@ -10445,6 +10445,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_quick_pending = None
         self._record_pending = None
         self._pc_intent_pending = None
+        self._close_clarification_until = 0.0
         self._wake_visible_session = False
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.resize(680, 580)
@@ -10606,6 +10607,8 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Whisper распознал постороннюю фразу о субтитрах. Команда не отправлена. Повтори запрос.")
             return
         self.edit.setPlainText(text)
+        if self._resolve_close_clarification(text, is_voice=True):
+            return
         if self._handle_pc_command(text, is_voice=True):
             return
         if is_npcore_task_followup(text, self._task_focus):
@@ -10823,6 +10826,35 @@ class NPCoreChatDialog(QDialog):
         if self.isVisible() and not self._voice_running:
             self.app.wake.resume()
 
+    def _resolve_close_clarification(self, text: str, *, is_voice: bool = False) -> bool:
+        phrase = " ".join(text.casefold().replace("ё", "е").strip(" .,!?").split())
+        if phrase in ("закрой", "закройте", "закрыть"):
+            self._close_clarification_until = time.monotonic() + 20.0
+            self.status.setText("Что именно закрыть?")
+            self.transcript.appendPlainText(
+                "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                + "\nНиколас: Что именно закрыть?")
+            self.edit.clear()
+            self._resume_voice()
+            return True
+        deadline = self._close_clarification_until
+        if not deadline:
+            return False
+        self._close_clarification_until = 0.0
+        if time.monotonic() > deadline:
+            return False
+        if phrase in WINDOW_NAME_ALIASES:
+            result = execute_named_window_action(
+                "window_close", phrase, self.app.state.get("allowed_programs", []))
+            self.transcript.appendPlainText(
+                "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                + "\nНиколас: " + result)
+            self.status.setText(result)
+            self.edit.clear()
+            self._resume_voice()
+            return True
+        return False
+
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
         action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
@@ -10956,6 +10988,8 @@ class NPCoreChatDialog(QDialog):
             return
         if not text:
             self.status.setText("Сначала скажи фразу в микрофон или напиши её в поле ввода")
+            return
+        if self._resolve_close_clarification(text, is_voice=False):
             return
         if self._handle_pc_command(text, is_voice=False):
             return
