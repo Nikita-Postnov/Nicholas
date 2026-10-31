@@ -13355,36 +13355,21 @@ class NicholasApp(QObject):
 
     def _toggle_click_through(self, enabled: bool) -> None:
         enabled = bool(enabled)
+        pet = self.pet
         self.state["click_through"] = enabled
         save_state(self.state)
-        pet = self.pet
         was_visible = pet.isVisible()
-        pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
+        pet.hide()
+        flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                 | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
+                 | Qt.WindowType.NoDropShadowWindowHint)
+        if enabled:
+            flags |= Qt.WindowType.WindowTransparentForInput
+        pet.setWindowFlags(flags)
         pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)
         if was_visible:
             pet.show()
             pet._keep_on_top()
-        if IS_WIN:
-            def apply_native_input():
-                hwnd = int(pet.winId())
-                user32 = ctypes.windll.user32
-                get_style = user32.GetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.GetWindowLongW
-                set_style = user32.SetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.SetWindowLongW
-                get_style.argtypes = [ctypes.c_void_p, ctypes.c_int]
-                get_style.restype = ctypes.c_ssize_t
-                set_style.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
-                set_style.restype = ctypes.c_ssize_t
-                current = get_style(hwnd, -20)
-                desired = current | 0x20 if enabled else current & ~0x20
-                if desired != current:
-                    set_style(hwnd, -20, desired)
-                set_pos = user32.SetWindowPos
-                set_pos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
-                                    ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-                set_pos.restype = ctypes.c_int
-                set_pos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
-            apply_native_input()
-            QTimer.singleShot(0, apply_native_input)
 
     def _toggle_transparency(self, enabled: bool) -> None:
         enabled = bool(enabled)
