@@ -11,6 +11,12 @@ FUNCTIONS = {n.name: n for n in TREE.body if isinstance(n, ast.FunctionDef)}
 CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "NicholasApp")
 METHODS = {n.name: n for n in CLASS.body if isinstance(n, ast.FunctionDef)}
 SCOPE = {"ntpath": ntpath, "re": re}
+for node in TREE.body:
+    if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id in
+            ("WINDOW_BROWSER_IMAGES", "WINDOW_PACKAGED_CLASSES")
+            for target in node.targets):
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "<focus-values>", "exec"), SCOPE)
 for name in ("normalize_allowed_programs", "allowed_program_focus_for_phrase",
              "focus_allowed_program_window", "builtin_window_matches"):
     exec(compile(ast.Module(body=[FUNCTIONS[name]], type_ignores=[]), "<focus>", "exec"), SCOPE)
@@ -66,6 +72,10 @@ class ForegroundWindowsTests(unittest.TestCase):
         self.assertTrue(match("calculator", (15, "CalculatorApp.exe", "Калькулятор")))
         self.assertTrue(match("notepad", (16, "notepad.exe", "Без имени — Блокнот")))
         self.assertFalse(match("calculator", (17, "evil.exe", "Калькулятор")))
+        self.assertTrue(match("calculator", (19, "applicationframehost.exe", "Calculator", "",
+                                            "ApplicationFrameWindow")))
+        self.assertFalse(match("calculator", (20, "chrome.exe", "Calculator", "",
+                                             "Chrome_WidgetWin_1")))
         self.assertFalse(match("notepad", (18, "cmd.exe", "Блокнот")))
 
     def test_launch_focus_is_deferred_and_bounded(self):

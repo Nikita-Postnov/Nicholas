@@ -10,15 +10,13 @@ TREE = ast.parse(SOURCE)
 
 
 def load_gesture():
-    function = next(
-        node for node in TREE.body
-        if isinstance(node, ast.FunctionDef) and node.name == "nicholas_listening_pose"
-    )
+    functions = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ("nicholas_listening_pose", "nicholas_listening_strength")]
     namespace = {
         "Pose": object,
         "_smooth": lambda x: x * x * (3.0 - 2.0 * x),
     }
-    code = compile(ast.Module(body=[function], type_ignores=[]), "Nicholas.py", "exec")
+    code = compile(ast.Module(body=functions, type_ignores=[]), "Nicholas.py", "exec")
     exec(code, namespace)
     return namespace["nicholas_listening_pose"]
 
@@ -48,12 +46,18 @@ class NicholasWakeHandTests(unittest.TestCase):
         self.assertLess(positions[1], positions[0])
         self.assertLess(positions[2], positions[1])
         self.assertEqual(positions[2], positions[3])
-        self.assertGreater(positions[4], positions[3])
-        self.assertEqual(positions[-1], -49.0)
+        self.assertEqual(positions[3], positions[-1])
+        released = []
+        for delay in (0.0, 0.2, 0.42, 0.7):
+            pose = SimpleNamespace()
+            gesture(pose, 2.4 + delay, 2.4, delay)
+            released.append(pose.hands[1][1])
+        self.assertGreater(released[1], released[0])
+        self.assertEqual(released[-1], -49.0)
 
     def test_wake_is_wired_to_gesture_in_render_path(self):
         self.assertIn('elif a == "wake_ack":', SOURCE)
-        self.assertIn('nicholas_listening_pose(pose, t, self.act_dur)', SOURCE)
+        self.assertIn('nicholas_listening_pose(', SOURCE)
         self.assertIn('pet.start("wake_ack", 2.4)', SOURCE)
         self.assertIn('"wake_ack": 25.0', SOURCE)
         self.assertIn('"wake_ack": (2.4, 2.4)', SOURCE)
