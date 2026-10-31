@@ -8702,6 +8702,41 @@ def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) 
     return False
 
 
+def nicholas_partial_command_ready(phrase: str, words) -> bool:
+    command = remaining_nicholas_command(phrase)
+    if not command or not isinstance(words, list):
+        return False
+    tokens = re.findall(r"[a-zа-яё0-9]+", command.casefold().replace("ё", "е"))
+    if not tokens:
+        return False
+    for index, entry in enumerate(words):
+        if not isinstance(entry, dict):
+            continue
+        normalized = str(entry.get("word") or "").casefold().replace("ё", "е")
+        if normalized != "николас":
+            continue
+        if index + 1 >= len(words):
+            return False
+        next_word = words[index + 1]
+        if not isinstance(next_word, dict):
+            return False
+        next_text = str(next_word.get("word") or "").casefold().replace("ё", "е")
+        confidence = next_word.get("conf")
+        start, end = next_word.get("start"), next_word.get("end")
+        return (
+            next_text == tokens[0]
+            and type(confidence) in (int, float)
+            and math.isfinite(confidence)
+            and confidence >= 0.85
+            and type(start) in (int, float)
+            and type(end) in (int, float)
+            and math.isfinite(start)
+            and math.isfinite(end)
+            and 0.0 <= start < end
+        )
+    return False
+
+
 class WakeWordEvidence:
     def __init__(self):
         self.hits = 0
@@ -8727,8 +8762,10 @@ class WakeWordEvidence:
 def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bool]:
     if recognizer.AcceptWaveform(pcm):
         result = json.loads(recognizer.Result())
+        final_phrase = str(result.get("text") or "")
+        minimum = 0.95 if not remaining_nicholas_command(final_phrase) else 0.90
         return result, verified_nicholas_wake(
-            str(result.get("text") or ""), result.get("result"), min_confidence=0.86
+            final_phrase, result.get("result"), min_confidence=minimum
         )
     partial = json.loads(recognizer.PartialResult())
     return None, verified_nicholas_wake(
@@ -8921,6 +8958,8 @@ class NicholasWakeListener(QObject):
         self.last_vosk_finalize_ms = None
         self.last_window_action_ms = None
         self.last_wake_ack_at = 0.0
+        self.last_wake_ack_phrase = ""
+        self.last_wake_ack_origin = "Нет"
         self.last_wake_progress_at = 0.0
         self._last_wake_command_progress = ""
         self.observed.connect(self._on_observed)
@@ -9007,15 +9046,29 @@ class NicholasWakeListener(QObject):
                     if result is not None:
                         segments.append(str(result.get("text") or ""))
                         words.extend(result.get("result") or [])
+                    partial_info = (None if result is not None
+                                    else json.loads(recognizer.PartialResult()))
+                    partial = ("" if partial_info is None
+                               else str(partial_info.get("partial") or ""))
+                    phrase_now = " ".join((*segments, partial)).strip()
+                    partial_ready = (
+                        result is not None
+                        or nicholas_partial_command_ready(
+                            partial, (partial_info or {}).get("partial_result")
+                        )
+                    )
                     if evidence.observe(
-                            heard_name, time.monotonic(), final=result is not None):
+                            heard_name and partial_ready, time.monotonic(),
+                            final=result is not None):
                         early_ack = True
+                        self.last_wake_ack_phrase = phrase_now[:180]
+                        self.last_wake_ack_origin = (
+                            "Итоговый результат Vosk" if result is not None
+                            else "Имя и подтверждённое слово команды"
+                        )
                         self.acknowledged.emit()
                     if not early_ack:
                         return False
-                    partial = ("" if result is not None else
-                               str(json.loads(recognizer.PartialResult()).get("partial") or ""))
-                    phrase_now = " ".join((*segments, partial)).strip()
                     progress_command = remaining_nicholas_command(phrase_now)
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
@@ -9047,7 +9100,10 @@ class NicholasWakeListener(QObject):
                     (time.perf_counter() - finalize_started) * 1000
                 )
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
-                heard_name = verified_nicholas_wake(phrase, words)
+                final_minimum = 0.95 if not remaining_nicholas_command(phrase) else 0.90
+                heard_name = verified_nicholas_wake(
+                    phrase, words, min_confidence=final_minimum
+                )
                 self.observed.emit(heard_name)
                 if not heard_name:
                     self.healthy.emit()
@@ -11350,6 +11406,10 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Последнее подтверждение имени для жеста",
          dt.datetime.fromtimestamp(app.wake.last_wake_ack_at).strftime("%H:%M:%S")
          if getattr(app.wake, "last_wake_ack_at", 0) else "Не было"),
+        ("Основание последнего жеста",
+         str(getattr(app.wake, "last_wake_ack_origin", "Нет"))),
+        ("Фраза, вызвавшая жест",
+         str(getattr(app.wake, "last_wake_ack_phrase", "") or "Нет данных")),
         ("Текущая анимация персонажа", str(getattr(getattr(app, "pet", None), "activity", "неизвестно"))),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Длительность захвата и потокового распознавания",
@@ -12297,6 +12357,8 @@ class NicholasApp(QObject):
         if pet is not None:
             if not self._wake_gesture_early:
                 self.wake.last_wake_ack_at = time.time()
+                self.wake.last_wake_ack_phrase = phrase[:180]
+                self.wake.last_wake_ack_origin = "Подтверждённая итоговая фраза"
                 pet.start("wake_ack", 2.4)
             pet.release_wake_ack()
         self._wake_gesture_early = False
