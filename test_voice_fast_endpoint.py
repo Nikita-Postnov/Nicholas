@@ -12,7 +12,8 @@ def isolated_helpers():
     names = {
         "contains_nicholas_wake", "remaining_nicholas_command",
         "nicholas_quick_local_phrase", "parse_windows_pc_command",
-        "requested_window_close_target", "nicholas_speech_endpoint",
+        "requested_window_close_target", "requested_named_window_action",
+        "nicholas_speech_endpoint",
     }
     constants = {"WINDOWS_PC_PHRASES", "WINDOWS_PC_TITLES",
                  "WINDOWS_PC_CONFIRM", "WINDOW_CLOSE_NAME_FORMS"}
@@ -39,6 +40,7 @@ class FastVoiceEndpointTests(unittest.TestCase):
         eligible = self.ns["nicholas_quick_local_phrase"]
         self.assertTrue(eligible("Николас, закрой калькулятор"))
         self.assertTrue(eligible("Николас, открой калькулятор"))
+        self.assertTrue(eligible("Николас, сверни хром"))
         self.assertTrue(eligible("Эй Николас, закрой окно калькулятора"))
         for phrase in (
             "Николас",
