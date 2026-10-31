@@ -5665,7 +5665,7 @@ class Pet(QWidget):
             if a == "crouch":
                 self._leap_to_window()
             elif a == "wake":
-                self.start("wave")
+                self.start("happy")
             elif a == "nap_desk":
                 self.start("wake", 1.6)
             elif a == "crash":
@@ -6123,7 +6123,7 @@ class Pet(QWidget):
         key = ("hello_night" if h < 5 else "hello_morning" if h < 12 else
                "hello_day" if h < 18 else "hello_evening")
         if self.activity not in MOVING:
-            self.start("wave")
+            self.start("happy")
         self.say(key, force=True)
         QTimer.singleShot(5000, self._occasion)
 
@@ -8905,6 +8905,7 @@ class NicholasWakeListener(QObject):
         self.last_audio_capture_ms = None
         self.last_vosk_finalize_ms = None
         self.last_window_action_ms = None
+        self.last_wake_ack_at = 0.0
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
@@ -11324,6 +11325,10 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Ошибок микрофона подряд", str(getattr(app.wake, "_fails", 0))),
         ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
         ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
+        ("Последнее подтверждение имени для жеста",
+         dt.datetime.fromtimestamp(app.wake.last_wake_ack_at).strftime("%H:%M:%S")
+         if getattr(app.wake, "last_wake_ack_at", 0) else "Не было"),
+        ("Текущая анимация персонажа", str(getattr(app.pet, "activity", "неизвестно"))),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Длительность захвата и потокового распознавания",
          str(app.wake.last_audio_capture_ms) + " мс"
@@ -12234,6 +12239,7 @@ class NicholasApp(QObject):
             return
         if not self._wake_gesture_early:
             self._wake_gesture_early = True
+            self.wake.last_wake_ack_at = time.time()
             self.pet.start("wake_ack", 2.4)
             self.pet.update()
 
@@ -12267,6 +12273,7 @@ class NicholasApp(QObject):
         pet = getattr(self, "pet", None)
         if pet is not None:
             if not self._wake_gesture_early:
+                self.wake.last_wake_ack_at = time.time()
                 pet.start("wake_ack", 2.4)
             pet.release_wake_ack()
         self._wake_gesture_early = False
@@ -13265,7 +13272,7 @@ class NicholasApp(QObject):
         if spec and spec != self.watch.spec:
             self.watch.attach(*spec)
         self.pet.show_pet()
-        self.pet.start("wave")
+        self.pet.start("idle", 1.2)
         self.pet.say("already")
 
     def quit_animated(self) -> None:
