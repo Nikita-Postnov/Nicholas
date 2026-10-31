@@ -13378,7 +13378,11 @@ class NicholasApp(QObject):
                 desired = current | 0x20 if enabled else current & ~0x20
                 if desired != current:
                     set_style(hwnd, -20, desired)
-                user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+                set_pos = user32.SetWindowPos
+                set_pos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+                set_pos.restype = ctypes.c_int
+                set_pos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
             apply_native_input()
             QTimer.singleShot(0, apply_native_input)
 
