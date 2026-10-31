@@ -9550,7 +9550,7 @@ def looks_like_windows_intent(text: str) -> bool:
         r"параметр\w*|настройк\w*|приложени\w*|програм\w*|"
         r"откро\w*|открой|запуст\w*|выключ\w*|выруб\w*|"
         r"перезагруз\w*|перезапуст\w*|заблокир\w*|усып\w*|"
-        r"сверн\w*|прибав\w*|убав\w*|"
+        r"сверн\w*|разверн\w*|восстанов\w*|закры\w*|спряч\w*|убери|прибав\w*|убав\w*|"
         r"(?:следующ\w*|предыдущ\w*)\s+(?:трек\w*|песн\w*)|"
         r"постав\w*\s+(?:на\s+)?пауз\w*|"
         r"(?:покаж\w*|верни\w*|вывед\w*|подним\w*)\s+(?:окно|браузер\w*|калькулятор\w*|блокнот\w*|проводник\w*))\b",
@@ -9919,6 +9919,88 @@ def requested_window_close_target(text: str) -> str | None:
             )):
         return None
     return WINDOW_CLOSE_NAME_FORMS.get(name, name)
+
+
+NAMED_WINDOW_ACTIONS = frozenset((
+    "window_minimize", "window_maximize", "window_restore",
+    "window_focus", "window_close",
+))
+
+
+def requested_named_window_action(text: str):
+    if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
+        return None
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
+    patterns = (
+        ("window_minimize", r"(?:сверни|свернуть|сворачивай|спрячь|убери)\s+"),
+        ("window_maximize", r"(?:разверни|развернуть|раскрой)\s+"),
+        ("window_restore", r"(?:восстанови|верни размер|верни обычный размер)\s+"),
+        ("window_close", r"(?:закрой|закрыть|закрывай)\s+"),
+        ("window_focus", r"(?:переключись\s+на|перейди\s+в|покажи|выведи)\s+"),
+    )
+    for action, pattern in patterns:
+        match = re.fullmatch(pattern + r"(?:(?:окно|приложение|программу)\s+)?(.+)", phrase)
+        if not match:
+            continue
+        target = " ".join(match.group(1).split())
+        if (not 2 <= len(target) <= 65 or
+                target in ("окно", "все", "все окна", "весь экран", "экран",
+                           "активное окно", "текущее окно", "это окно",
+                           "открытое окно", "приложение", "программу") or
+                re.search(r"\b(?:не|никак|затем|потом|и\s+открой|и\s+закрой|вкладк\w*|задач\w*|напоминани\w*|списк\w*|процесс\w*|служб\w*)\b", target)):
+            return None
+        return action, WINDOW_CLOSE_NAME_FORMS.get(target, target)
+    return None
+
+
+def execute_named_window_action(action: str, target: str, allowed_programs=()):
+    if action not in NAMED_WINDOW_ACTIONS or not isinstance(target, str):
+        return None
+    name = " ".join(target.casefold().replace("ё", "е").split())
+    if not 2 <= len(name) <= 65 or re.search(r"[\\/:*?\"<>|;\r\n]", name):
+        return "Некорректное название приложения"
+    if name in ("все", "все окна", "активное окно", "текущее окно", "это окно"):
+        return "Для операции требуется одно конкретное приложение"
+    name = WINDOW_CLOSE_NAME_FORMS.get(name, name)
+    if not IS_WIN:
+        return "Управление окнами доступно только в Windows"
+    try:
+        hwnd, title, problem = find_visible_window(
+            name, available_windows_targets(), allowed_programs
+        )
+    except (OSError, ValueError) as exc:
+        return "Не удалось получить список окон: " + str(exc)[:140]
+    if hwnd is None:
+        return (f"Не нашёл открытое окно «{name}»."
+                if problem == "Открытое окно не найдено" else problem)
+    try:
+        if action == "window_focus":
+            if not bring_window_to_foreground(hwnd):
+                return "Windows не разрешила вывести окно на передний план"
+        else:
+            user32 = ctypes.windll.user32
+            if action == "window_close":
+                if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
+                    return "Windows отказала в закрытии окна"
+            elif not user32.ShowWindowAsync(hwnd, {
+                    "window_minimize": 6, "window_maximize": 3,
+                    "window_restore": 9}[action]):
+                return "Windows не удалось изменить состояние окна"
+    except (OSError, ValueError) as exc:
+        return "Ошибка управления окном: " + str(exc)[:140]
+    verb = {
+        "window_minimize": "Свернул",
+        "window_maximize": "Развернул",
+        "window_restore": "Восстановил",
+        "window_focus": "Переключился на",
+        "window_close": "Отправил запрос на закрытие",
+    }[action]
+    return f"{verb} «{title[:80]}»."
 
 
 def close_visible_window_command(text: str, allowed_programs=()):
@@ -10681,6 +10763,22 @@ class NPCoreChatDialog(QDialog):
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
             if callable(handler) and handler(text, self, is_voice=is_voice) is not None:
+                return True
+            named = requested_named_window_action(text)
+            if named is not None:
+                named_result = execute_named_window_action(
+                    named[0], named[1], self.app.state.get("allowed_programs", [])
+                )
+                self._task_focus = None
+                if self._voice_running:
+                    self.microphone.stop(cancel=True)
+                    self._voice_running = False
+                self.status.setText(named_result)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                    + "\nНиколас: " + named_result)
+                self.edit.clear()
+                self._resume_voice()
                 return True
             close_result = close_visible_window_command(
                 text, self.app.state.get("allowed_programs", []))
@@ -11769,9 +11867,9 @@ def allowed_program_focus_for_phrase(text, entries):
 def focus_allowed_program_window(program, candidates):
     target = ntpath.normcase(program["path"])
     for candidate in candidates:
-        if len(candidate) != 4:
+        if len(candidate) < 4:
             continue
-        hwnd, executable, title, image_path = candidate
+        hwnd, executable, title, image_path = candidate[:4]
         if (type(hwnd) is int and hwnd > 0 and isinstance(title, str) and title.strip()
                 and isinstance(image_path, str) and ntpath.normcase(image_path) == target
                 and ntpath.basename(image_path).casefold() == executable):
@@ -12441,6 +12539,13 @@ class NicholasApp(QObject):
                 self.wake.resume()
             return
         if command:
+            named = requested_named_window_action(command)
+            if named is not None:
+                outcome = execute_named_window_action(named[0], named[1], entries)
+                if pet is not None:
+                    pet.say("status", force=True, report=outcome)
+                self.wake.resume()
+                return
             close_started = time.perf_counter()
             close_result = close_visible_window_command(command, entries)
             if close_result is not None:
