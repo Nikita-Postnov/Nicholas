@@ -9857,8 +9857,16 @@ def builtin_window_matches(action: str, candidate) -> bool:
         "taskmgr": ("taskmgr.exe",),
     }
     if action == "calculator":
-        match_hwnd, _, _ = find_visible_window("калькулятор", [candidate])
-        return match_hwnd is not None
+        if executable.casefold() in names["calculator"]:
+            return True
+        window_class = candidate[4] if len(candidate) > 4 else ""
+        return (
+            title.strip().casefold() in ("calculator", "калькулятор")
+            and executable.casefold() not in WINDOW_BROWSER_IMAGES
+            and (executable.casefold() == "applicationframehost.exe"
+                 or (isinstance(window_class, str)
+                     and window_class.casefold() in WINDOW_PACKAGED_CLASSES))
+        )
     return executable.casefold() in names.get(action, ())
 
 
