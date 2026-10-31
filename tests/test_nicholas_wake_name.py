@@ -61,7 +61,8 @@ class WakeNameTests(unittest.TestCase):
     def test_background_audio_is_local_until_wake(self):
         source = ast.unparse(wake_method("_listen"))
         self.assertIn("from vosk import KaldiRecognizer, Model, SetLogLevel", source)
-        self.assertIn("_nicholas_record_microphone(stop, self.app.state.get('mic_sensitivity', 'normal'))", source)
+        self.assertIn("on_chunk=process_audio_chunk", source)
+        self.assertIn("nicholas_wake_stream_result(recognizer, pcm)", source)
         self.assertIn("contains_nicholas_wake(phrase)", source)
         self.assertIn("self.detected.emit(command_audio, phrase)", source)
         self.assertNotIn("companion.voice", source)
@@ -73,7 +74,8 @@ class WakeNameTests(unittest.TestCase):
     def test_chat_suspends_wake_to_avoid_microphone_conflict(self):
         dialog = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "NPCoreChatDialog")
         methods = {n.name: ast.unparse(n) for n in dialog.body if isinstance(n, ast.FunctionDef)}
-        self.assertIn("self.app.wake.pause()", methods["showEvent"])
+        self.assertNotIn("self.app.wake.pause()", methods["showEvent"])
+        self.assertIn("self.app.wake.pause()", methods["_start_voice"])
         self.assertIn("self.app.wake.resume()", methods["hideEvent"])
         self.assertNotIn("self.app.wake.resume()", methods["closeEvent"])
         self.assertIn("self.wake.pause()", ast.unparse(app_method("quit")))
