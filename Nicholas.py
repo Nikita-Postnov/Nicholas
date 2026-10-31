@@ -8762,8 +8762,10 @@ class WakeWordEvidence:
 def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bool]:
     if recognizer.AcceptWaveform(pcm):
         result = json.loads(recognizer.Result())
+        final_phrase = str(result.get("text") or "")
+        minimum = 0.95 if not remaining_nicholas_command(final_phrase) else 0.90
         return result, verified_nicholas_wake(
-            str(result.get("text") or ""), result.get("result"), min_confidence=0.86
+            final_phrase, result.get("result"), min_confidence=minimum
         )
     partial = json.loads(recognizer.PartialResult())
     return None, verified_nicholas_wake(
@@ -9098,7 +9100,10 @@ class NicholasWakeListener(QObject):
                     (time.perf_counter() - finalize_started) * 1000
                 )
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
-                heard_name = verified_nicholas_wake(phrase, words)
+                final_minimum = 0.95 if not remaining_nicholas_command(phrase) else 0.90
+                heard_name = verified_nicholas_wake(
+                    phrase, words, min_confidence=final_minimum
+                )
                 self.observed.emit(heard_name)
                 if not heard_name:
                     self.healthy.emit()
