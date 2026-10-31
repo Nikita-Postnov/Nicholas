@@ -8566,6 +8566,10 @@ def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") ->
     return max(300.0, min(2000.0, max(350.0, min(1800.0, noise_floor * 3.0)) * multiplier))
 
 
+def nicholas_has_enough_voiced_audio(seconds: float) -> bool:
+    return isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds >= 0.25
+
+
 def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "normal",
                                 on_chunk=None) -> bytes:
     """Windows WinMM capture. No QtMultimedia and no third-party audio packages."""
@@ -8633,6 +8637,7 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
         begin = time.monotonic()
         last_speech = None
         audio_seconds = 0.0
+        voiced_seconds = 0.0
         fast_wake = False
         noise_floor = 100.0
         while not stop.is_set() and time.monotonic() - begin < 20.0:
@@ -8654,6 +8659,7 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                     threshold = nicholas_voice_threshold(noise_floor, sensitivity)
                     if power > threshold:
                         last_speech = audio_seconds
+                        voiced_seconds += len(samples) / (rate * 2)
                     else:
                         noise_floor = 0.96 * noise_floor + 0.04 * power
                 rc = mm.waveInAddBuffer(device, ctypes.byref(hdr), ctypes.sizeof(hdr))
@@ -8665,6 +8671,8 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
             if last_speech is None and elapsed > 3.5:
                 return b""
         if last_speech is None and not stop.is_set():
+            return b""
+        if on_chunk is None and not nicholas_has_enough_voiced_audio(voiced_seconds):
             return b""
         raw = b"".join(chunks)
         if len(raw) < rate * 2 * 0.3:
