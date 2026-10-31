@@ -8903,7 +8903,7 @@ class NicholasWakeListener(QObject):
         stop = self.stop_event
         self.worker = threading.Thread(target=self._listen, args=(stop,),
                                        name="nicholas-wake-listener", daemon=True)
-        self.set_status("🎙 Слушаю «Николас» локально")
+        self.set_status("Ожидаю обращения «Николас»")
         self.worker.start()
 
     def _listen(self, stop):
