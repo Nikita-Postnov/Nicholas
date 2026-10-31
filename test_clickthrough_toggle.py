@@ -22,8 +22,8 @@ class ClickThroughToggleTests(unittest.TestCase):
         code = find_toggle()
         self.assertIn('setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)', code)
         self.assertIn('setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)', code)
-        self.assertIn('current & ~0x20', code)
-        self.assertIn('current | 0x20', code)
+        self.assertIn('current & ~32', code)
+        self.assertIn('current | 32', code)
         self.assertIn('QTimer.singleShot(0, apply_native_input)', code)
 
     def test_does_not_change_ctrl_drag_implementation(self):
