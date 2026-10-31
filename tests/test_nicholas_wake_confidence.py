@@ -138,7 +138,7 @@ class NicholasWakeConfidenceTests(unittest.TestCase):
         self.assertIn("recognizer.SetPartialWords(True)", source)
         self.assertIn("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)", source)
         self.assertIn("evidence.observe(", source)
-        self.assertLess(source.index("verified_nicholas_wake(phrase, words)"),
+        self.assertLess(source.index("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)"),
                         source.index("self.detected.emit(command_audio, phrase)"))
 
 
