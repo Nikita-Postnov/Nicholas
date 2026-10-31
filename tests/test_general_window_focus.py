@@ -22,7 +22,7 @@ def load_window_focus_helpers():
             nodes.append(node)
         elif isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id in {
-                "WINDOW_NAME_ALIASES", "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES"
+                "WINDOW_NAME_ALIASES", "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES", "WINDOW_BROWSER_IMAGES"
             }
             for target in node.targets
         ):
@@ -89,6 +89,15 @@ class GeneralWindowFocusTests(unittest.TestCase):
         ]
         self.assertEqual(find("калькулятор", windows)[0], 12)
         self.assertEqual(find("калькулятор", [(13, "", "Calculator", "", "ApplicationFrameWindow")])[0], 13)
+
+    def test_localized_title_unknown_process_and_browser_excluded(self):
+        find = self.functions["find_visible_window"]
+        self.assertEqual(find("калькулятор", [
+            (91, "calculatorhost.exe", "Calculator", r"C:\\Apps\\calculatorhost.exe", "CustomWinUI")
+        ])[0], 91)
+        self.assertIsNone(find("калькулятор", [
+            (92, "chrome.exe", "Calculator", r"C:\\Chrome\\chrome.exe", "Chrome_WidgetWin_1")
+        ])[0])
 
     def test_title_matching_handles_arbitrary_windows(self):
         find = self.functions["find_visible_window"]
