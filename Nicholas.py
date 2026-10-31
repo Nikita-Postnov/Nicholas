@@ -10417,12 +10417,16 @@ class NicholasSpeech(QObject):
     def _release(self):
         if not self.active and not self.wake_paused and self.chat is None:
             return
+        was_active = self.active
         self.active = False
         chat, self.chat = self.chat, None
+        if was_active and chat is not None:
+            chat._tts_resume_after = time.monotonic() + 0.6
         if self.wake_paused:
             self.wake_paused = False
             wake = getattr(self.app, "wake", None)
-            if wake is not None and not self.app._quitting:
+            if (wake is not None and not self.app._quitting
+                    and not (chat is not None and getattr(chat, '_conversation_until', 0.0))):
                 wake.resume()
         if chat is not None and chat.isVisible() and not self.app._quitting:
             chat._resume_voice()
@@ -10457,6 +10461,7 @@ class NPCoreChatDialog(QDialog):
         self._wake_visible_session = False
         self._conversation_until = 0.0
         self._conversation_generation = 0
+        self._tts_resume_after = 0.0
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.resize(680, 580)
         self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
@@ -10521,7 +10526,10 @@ class NPCoreChatDialog(QDialog):
         if time.monotonic() >= self._conversation_until or not self.isVisible():
             self.end_continuous_session()
             return
-        if (not self._voice_running and not self._voice_request
+        talker = getattr(self.app, 'speech', None)
+        if (not getattr(talker, 'active', False)
+                and time.monotonic() >= self._tts_resume_after
+                and not self._voice_running and not self._voice_request
                 and not self._voice_action and self.send.isEnabled()):
             self._voice_auto = True
             self._start_voice()
@@ -10597,7 +10605,9 @@ class NPCoreChatDialog(QDialog):
 
     def _start_voice(self):
         talker = getattr(self.app, "speech", None)
-        if not self.isVisible() or not self._voice_auto or getattr(talker, "active", False):
+        if (not self.isVisible() or not self._voice_auto
+                or getattr(talker, 'active', False)
+                or time.monotonic() < getattr(self, '_tts_resume_after', 0.0)):
             return
         if self._voice_running or self._voice_request or self._voice_action or not self.send.isEnabled():
             return
