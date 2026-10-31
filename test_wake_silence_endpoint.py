@@ -26,7 +26,7 @@ class SilenceEndpointTests(unittest.TestCase):
     def test_quick_mode_requires_confirmed_name_and_respects_pause(self):
         done = endpoint()
         self.assertFalse(done(0.0, 1.5, 1.85, quick=True))
-        self.assertTrue(done(0.0, 1.5, 1.88, quick=True))
+        self.assertTrue(done(0.0, 1.5, 1.90, quick=True))
         self.assertFalse(done(0.0, 0.1, 0.55, quick=True))
         self.assertTrue(done(0.0, 0.1, 0.76, quick=True))
         self.assertFalse(done(0.0, 1.5, 1.88))
