@@ -8733,6 +8733,17 @@ def remaining_nicholas_command(phrase: str) -> str:
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
 
 
+def nicholas_quick_local_phrase(phrase: str) -> bool:
+    if not contains_nicholas_wake(phrase):
+        return False
+    command = remaining_nicholas_command(phrase)
+    if not command:
+        return False
+    action = parse_windows_pc_command(command)
+    return ((action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM)
+            or requested_window_close_target(command) is not None)
+
+
 def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
     """Возвращает WAV строго после окончания слова активации, без предыстории."""
     import io
@@ -8981,7 +8992,12 @@ class NicholasWakeListener(QObject):
                             heard_name, time.monotonic(), final=result is not None):
                         early_ack = True
                         self.acknowledged.emit()
-                    return early_ack
+                    if not early_ack:
+                        return False
+                    partial = ("" if result is not None else
+                               str(json.loads(recognizer.PartialResult()).get("partial") or ""))
+                    phrase_now = " ".join((*segments, partial)).strip()
+                    return nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
                 try:
