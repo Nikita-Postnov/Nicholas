@@ -27,6 +27,9 @@ def isolated():
         "find_visible_window": Mock(return_value=(45, "Chrome — работа", "")),
         "available_windows_targets": Mock(return_value=[]),
         "bring_window_to_foreground": Mock(return_value=True),
+        "normalize_allowed_programs": lambda entries: [],
+        "WINDOW_NAME_ALIASES": {"хром": ("chrome.exe",), "браузер": ("chrome.exe",)},
+        "WINDOW_BROWSER_IMAGES": frozenset(("chrome.exe", "msedge.exe", "firefox.exe")),
     }
     user = SimpleNamespace(
         ShowWindowAsync=Mock(return_value=1), PostMessageW=Mock(return_value=1),
@@ -77,6 +80,17 @@ class NamedWindowVoiceTests(unittest.TestCase):
         execute("window_focus", "хром")
         ctx["bring_window_to_foreground"].assert_called_with(45)
         ctx["find_visible_window"].assert_called_with("хром", [], ())
+
+    def test_untrusted_browser_title_is_not_treated_as_a_desktop_app(self):
+        ctx, user = isolated()
+        ctx["available_windows_targets"].return_value = [
+            (41, "chrome.exe", "Photoshop — инструкция в браузере", "", "Chrome_WidgetWin_1"),
+            (45, "photoshop.exe", "Photoshop", "", "PSMain"),
+        ]
+        outcome = ctx["execute_named_window_action"]("window_minimize", "photoshop")
+        self.assertIn("Chrome", outcome)
+        candidates = ctx["find_visible_window"].call_args.args[1]
+        self.assertEqual([item[1] for item in candidates], ["photoshop.exe"])
 
     def test_close_is_wm_close_not_taskkill_or_force_terminate(self):
         ctx, user = isolated()
