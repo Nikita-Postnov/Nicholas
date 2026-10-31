@@ -50,6 +50,7 @@ class FakeDialog:
         self._voice_request = False
         self._voice_auto = False
         self.history = []
+        self.begin_continuous_session = Mock()
         self.status = FakeWidget()
         self.transcript = FakeWidget()
         self.edit = FakeWidget()

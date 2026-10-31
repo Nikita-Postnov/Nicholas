@@ -10447,6 +10447,8 @@ class NPCoreChatDialog(QDialog):
         self._pc_intent_pending = None
         self._close_clarification_until = 0.0
         self._wake_visible_session = False
+        self._conversation_until = 0.0
+        self._conversation_generation = 0
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.resize(680, 580)
         self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
@@ -10498,6 +10500,51 @@ class NPCoreChatDialog(QDialog):
         self.mic_button.setText("🎙 Говорить")
         self.status.setText("Голосовая запись не запущена. Нажми «Говорить».")
 
+    def begin_continuous_session(self):
+        self._conversation_generation += 1
+        self._conversation_until = time.monotonic() + 30.0
+        self._wake_visible_session = True
+        self.app.wake.pause()
+        QTimer.singleShot(0, lambda: self._conversation_tick(self._conversation_generation))
+
+    def _conversation_tick(self, generation):
+        if generation != self._conversation_generation or not self._conversation_until:
+            return
+        if time.monotonic() >= self._conversation_until or not self.isVisible():
+            self.end_continuous_session()
+            return
+        if (not self._voice_running and not self._voice_request
+                and not self._voice_action and self.send.isEnabled()):
+            self._voice_auto = True
+            self._start_voice()
+        QTimer.singleShot(350, lambda: self._conversation_tick(generation))
+
+    def end_continuous_session(self):
+        self._conversation_until = 0.0
+        self._conversation_generation += 1
+        self._voice_auto = False
+        if self._voice_running:
+            self.microphone.stop(cancel=True)
+            self._voice_running = False
+        self._wake_visible_session = False
+        self.mic_button.setText("🎙 Говорить")
+        if self.isVisible():
+            self.status.setText("Голосовая сессия завершена. Скажи «Николас», чтобы начать новую.")
+        self.app.wake.resume()
+
+    def _conversation_heard(self, text):
+        if not self._conversation_until:
+            return False
+        phrase = " ".join(text.casefold().replace("ё", "е").strip(" .,!?:;").split())
+        if phrase in ("спасибо николас", "спасибо тебе николас", "все николас"):
+            self.transcript.appendPlainText("\nТы (голос): " + text + "\nНиколас: Обращайся!")
+            self.edit.clear()
+            self.end_continuous_session()
+            return True
+        if time.monotonic() < self._conversation_until:
+            self._conversation_until = time.monotonic() + 30.0
+        return False
+
     def activate_voice_after_wake(self):
         if not self.isVisible():
             return
@@ -10505,6 +10552,8 @@ class NPCoreChatDialog(QDialog):
         QTimer.singleShot(0, self._start_voice)
 
     def hideEvent(self, event):
+        if self._conversation_until:
+            self.end_continuous_session()
         talker = getattr(self.app, "speech", None)
         if talker is not None and talker.chat is self:
             talker.stop()
@@ -10515,6 +10564,8 @@ class NPCoreChatDialog(QDialog):
         super().hideEvent(event)
 
     def closeEvent(self, event):
+        if self._conversation_until:
+            self.end_continuous_session()
         self._voice_auto = False
         self.microphone.stop(cancel=True)
         self._voice_running = False
@@ -10522,6 +10573,9 @@ class NPCoreChatDialog(QDialog):
 
     def toggle_voice(self):
         if self._voice_auto:
+            if self._conversation_until:
+                self.end_continuous_session()
+                return
             self._voice_auto = False
             if self._voice_running:
                 self.microphone.stop(cancel=False)
@@ -10543,7 +10597,10 @@ class NPCoreChatDialog(QDialog):
             self._voice_auto = False
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Для голосового разговора подключи Николаса к NPCore")
-            self.app.wake.resume()
+            if self._conversation_until:
+                self.end_continuous_session()
+            else:
+                self.app.wake.resume()
             return
         if not IS_WIN:
             self._voice_auto = False
@@ -10565,7 +10622,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_running = False
         self._voice_auto = False
         self.mic_button.setText("🎙 Говорить")
-        if self.isVisible():
+        if self.isVisible() and not self._conversation_until:
             self.app.wake.resume()
         if self.microphone.discard or not self.isVisible():
             return
@@ -10607,6 +10664,8 @@ class NPCoreChatDialog(QDialog):
             self.status.setText("Whisper распознал постороннюю фразу о субтитрах. Команда не отправлена. Повтори запрос.")
             return
         self.edit.setPlainText(text)
+        if getattr(self, "_conversation_heard", lambda _: False)(text):
+            return
         if getattr(self, "_resolve_close_clarification", lambda *args, **kwargs: False)(text, is_voice=True):
             return
         if self._handle_pc_command(text, is_voice=True):
@@ -10823,6 +10882,9 @@ class NPCoreChatDialog(QDialog):
 
     def _resume_voice(self):
         self._voice_auto = False
+        if self._conversation_until and time.monotonic() < self._conversation_until:
+            self.app.wake.pause()
+            return
         if self.isVisible() and not self._voice_running:
             self.app.wake.resume()
 
@@ -12630,12 +12692,12 @@ class NicholasApp(QObject):
             pet.release_wake_ack()
         self._wake_gesture_early = False
         self.open_npcore_chat()
-        self._npcore_chat._wake_visible_session = True
+        self._npcore_chat.begin_continuous_session()
         self._npcore_chat.status.setText("🎙 Николас услышал обращение. Обрабатываю команду…")
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
-            self.wake.resume()
+            self._npcore_chat._resume_voice()
             return
         action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
@@ -12648,7 +12710,7 @@ class NicholasApp(QObject):
                 self.pet.say("status", force=True, report=result)
                 self._focus_builtin_after_launch(action)
             finally:
-                self.wake.resume()
+                self._npcore_chat._resume_voice()
             return
         entries = self.state.get("allowed_programs", [])
         program = allowed_program_for_phrase(command, entries) if command else None
@@ -12680,7 +12742,7 @@ class NicholasApp(QObject):
                 if pet is not None:
                     pet.say("status", force=True, report=message)
             finally:
-                self.wake.resume()
+                self._npcore_chat._resume_voice()
             return
         if command:
             named = requested_named_window_action(command)
@@ -12688,7 +12750,7 @@ class NicholasApp(QObject):
                 outcome = execute_named_window_action(named[0], named[1], entries)
                 if pet is not None:
                     pet.say("status", force=True, report=outcome)
-                self.wake.resume()
+                self._npcore_chat._resume_voice()
                 return
             close_started = time.perf_counter()
             close_result = close_visible_window_command(command, entries)
@@ -12698,13 +12760,13 @@ class NicholasApp(QObject):
                 )
                 if pet is not None:
                     pet.say("status", force=True, report=close_result)
-                self.wake.resume()
+                self._npcore_chat._resume_voice()
                 return
             focus_result = focus_visible_window_command(command, entries)
             if focus_result is not None:
                 if pet is not None:
                     pet.say("status", force=True, report=focus_result)
-                self.wake.resume()
+                self._npcore_chat._resume_voice()
                 return
         dlg = self._npcore_chat
         dlg.status.setText("🎙 Слышу тебя. Говори команду…" if not command else
@@ -12720,11 +12782,11 @@ class NicholasApp(QObject):
             return
         if not self.rem.connected:
             dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
-            self.wake.resume()
+            self._npcore_chat._resume_voice()
             return
         if not wav:
             dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
-            self.wake.resume()
+            self._npcore_chat._resume_voice()
             return
         dlg._voice_request = True
         dlg.status.setText("🎙 Услышал «Николас». Обрабатываю команду…")

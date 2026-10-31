@@ -27,7 +27,7 @@ class WakeFallbackTests(unittest.TestCase):
                     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                 ]
                 self.assertNotIn("dlg.hide()", calls)
-                self.assertIn("self.wake.resume()", calls)
+                self.assertIn("self._npcore_chat._resume_voice()", calls)
 
 
 if __name__ == "__main__":
