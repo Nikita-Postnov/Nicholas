@@ -9550,7 +9550,7 @@ def explicit_chrome_request(text: str) -> bool:
     if not parse_browser_open_intent(text):
         return False
     normalized = text.casefold().replace("ё", "е")
-    return bool(re.search(r"\\b(?:google chrome|гугл хром|кукол хром|хром)\\b", normalized))
+    return bool(re.search(r"\b(?:google chrome|гугл хром|кукол хром|хром)\b", normalized))
 
 
 def open_nicholas_browser(text: str) -> str:
@@ -9559,7 +9559,7 @@ def open_nicholas_browser(text: str) -> str:
         candidates = []
         for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
-                with winreg.OpenKey(hive, r"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe") as key:
+                with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as key:
                     candidates.append(winreg.QueryValueEx(key, None)[0])
             except OSError:
                 pass
