@@ -2545,7 +2545,7 @@ def _draw_umbrella(p: QPainter, hand: QPointF, pose: Pose, top_y: float = -184.0
 
 def _draw_newspaper(p: QPainter, pose: Pose) -> None:
     off = pose.peek * 15
-    r = QRectF(-28, -121 + off, 56, 40)
+    r = QRectF(-28, -98 + off, 56, 40)
     p.setPen(_pen(_c(PAPER_D), 1))
     p.setBrush(_c(PAPER))
     p.drawRect(r)
@@ -3026,9 +3026,9 @@ def draw_nicholas(p: QPainter, pose: Pose) -> None:
         _draw_arms(p, pose)
         p.save()
         if pose.prop_k < 1.0:                      # разворачивает газету
-            p.translate(0, -101)
+            p.translate(0, -78)
             p.scale(max(0.05, pose.prop_k), 0.55 + 0.45 * pose.prop_k)
-            p.translate(0, 101)
+            p.translate(0, 78)
         _draw_newspaper(p, pose)
         p.restore()
         _draw_arms(p, pose, hands_only=True)
@@ -6403,7 +6403,7 @@ class Pet(QWidget):
         elif a == "newspaper":
             peek = max(0.0, math.sin((t % 5.0) / 5.0 * math.pi * 2 - 1.2))
             pose.prop, pose.peek = "newspaper", min(1.0, peek * 1.6)
-            pose.hands = ((-27.0, -101 + 15 * pose.peek), (27.0, -101 + 15 * pose.peek))
+            pose.hands = ((-27.0, -78 + 15 * pose.peek), (27.0, -78 + 15 * pose.peek))
             pose.brows = "raised" if pose.peek > 0.5 else "focus"
         elif a == "phone":
             pose.prop = "phone"
@@ -6820,7 +6820,7 @@ class Pet(QWidget):
         if talking and pose.laptop != "hand_r":       # свободной рукой помогает себе говорить — по смыслу
             kind, t0, dur = self.talk
             if kind == "attention":                  # «внимание!» — поднятый указательный
-                tgt[1] = [31.0, -101.0 + 1.4 * math.sin(now * 9.0)]
+                tgt[1] = [31.0, -83.0 + 1.4 * math.sin(now * 9.0)]
                 pose.hand_shape = (pose.hand_shape[0], "point")
                 pose.brows = "raised"
             elif kind == "question":                   # ладонь вверх: «ну как?»
@@ -6833,7 +6833,7 @@ class Pet(QWidget):
                 pose.hand_shape = (pose.hand_shape[0], "gun")
                 pose.eyes, pose.mouth = "happy", "grin"
             elif kind == "hello":                      # приветствие — раскрытая ладонь
-                tgt[1] = [30.0 + 2.0 * math.sin(now * 8.0), -98.0]
+                tgt[1] = [30.0 + 2.0 * math.sin(now * 8.0), -79.0]
                 pose.hand_shape = (pose.hand_shape[0], "open")
             else:                                      # обычный разговор — ладонь «рисует» фразу
                 w1, w2 = math.sin(now * 2.7), abs(math.sin(now * 3.4))
