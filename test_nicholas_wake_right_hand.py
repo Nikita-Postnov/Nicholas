@@ -11,7 +11,8 @@ TREE = ast.parse(SOURCE)
 
 def load_gesture():
     functions = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
-                 and node.name in ("nicholas_listening_pose", "nicholas_listening_strength")]
+                 and node.name in ("nicholas_listening_pose", "nicholas_listening_strength",
+                                   "nicholas_wake_overlay_strength")]
     namespace = {
         "Pose": object,
         "_smooth": lambda x: x * x * (3.0 - 2.0 * x),
@@ -19,6 +20,14 @@ def load_gesture():
     code = compile(ast.Module(body=functions, type_ignores=[]), "Nicholas.py", "exec")
     exec(code, namespace)
     return namespace["nicholas_listening_pose"]
+
+
+def load_overlay_strength():
+    functions = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ("nicholas_listening_strength", "nicholas_wake_overlay_strength")]
+    namespace = {"_smooth": lambda x: x * x * (3.0 - 2.0 * x)}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "Nicholas.py", "exec"), namespace)
+    return namespace["nicholas_wake_overlay_strength"]
 
 
 class NicholasWakeHandTests(unittest.TestCase):
@@ -54,6 +63,23 @@ class NicholasWakeHandTests(unittest.TestCase):
             released.append(pose.hands[1][1])
         self.assertGreater(released[1], released[0])
         self.assertEqual(released[-1], -49.0)
+
+    def test_hand_stays_down_before_first_wake_name(self):
+        strength = load_overlay_strength()
+        for now in (0.0, 5.0, 3600.0, 1e6):
+            self.assertEqual(strength(None, None, now), 0.0)
+
+    def test_hand_raises_while_listening_and_lowers_after_release(self):
+        strength = load_overlay_strength()
+        self.assertEqual(strength(100.0, None, 100.0), 0.0)
+        self.assertEqual(strength(100.0, None, 101.0), 1.0)
+        self.assertGreater(strength(100.0, 101.0, 101.2), 0.0)
+        self.assertEqual(strength(100.0, 101.0, 101.5), 0.0)
+        self.assertEqual(strength(100.0, 101.0, 5000.0), 0.0)
+
+    def test_render_path_does_not_use_sentinel_start_time(self):
+        self.assertNotIn('getattr(self, "_wake_ack_t0", -1e9)', SOURCE)
+        self.assertIn('nicholas_wake_overlay_strength(wake_started, wake_released, now)', SOURCE)
 
     def test_wake_is_wired_to_gesture_in_render_path(self):
         self.assertIn('elif a == "wake_ack":', SOURCE)
