@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -42,7 +43,7 @@ class SpeechTests(unittest.TestCase):
         timer = SimpleNamespace(singleShot=Mock())
         self.timer = timer
         ns = {"QObject": FakeQObject, "IS_WIN": True, "nicholas_piper_assets": lambda: None, "shutil": SimpleNamespace(which=lambda name: self.which(name)),
-              "re": re, "base64": base64, "subprocess": SimpleNamespace(
+              "re": re, "base64": base64, "time": time, "subprocess": SimpleNamespace(
                   Popen=launch, DEVNULL=subprocess.DEVNULL),
               "CREATE_NO_WINDOW": 0x08000000, "QTimer": timer, "log": Mock()}
         exec(compile(ast.Module(body=[CLASS], type_ignores=[]), "<isolated-speech>", "exec"), ns)
@@ -92,6 +93,7 @@ class SpeechTests(unittest.TestCase):
         voice._check_process()
         self.assertFalse(voice.active)
         chat._resume_voice.assert_called_once()
+        self.assertGreater(chat._tts_resume_after, time.monotonic())
 
     def test_stop_and_background_wake_recovery(self):
         voice = self.speech_cls(self.app)
