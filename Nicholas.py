@@ -4622,8 +4622,10 @@ class Pet(QWidget):
     def __init__(self, state: dict, probe: SysProbe):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
-                         | Qt.WindowType.NoDropShadowWindowHint)
+                         | Qt.WindowType.NoDropShadowWindowHint
+                         | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)                      # брось на него текст — запишет в NPCore
         self._drag_text_t = 0.0
@@ -4648,6 +4650,7 @@ class Pet(QWidget):
         self.snow_amount = 0.0                        # снег на плечах (пришёл с мороза)
         self._poof_until = 0.0                        # облачко переодевания
         self._cursor_social_cd = 0.0
+        self._hover_paused = False
         self._sec = {"t": 0.0, "x": None, "v": 0.0, "a": 0.0, "hx": None, "hv": 0.0, "ha": 0.0,
                      "tie": 0.0, "tie_v": 0.0, "lift": 0.0, "lift_v": 0.0, "flare": 0.0, "flare_v": 0.0,
                      "lap": 0.0, "lap_v": 0.0, "scarf": 0.0, "scarf_v": 0.0}   # инерция вещей
@@ -5578,6 +5581,12 @@ class Pet(QWidget):
             self.active_menu = None
             self.menu_open = False
 
+    def _hover_body(self) -> bool:
+        cur = cursor_pos()
+        dx = (cur.x() - self.px) / self.s
+        dy = (cur.y() - self.py) / self.s
+        return -64 <= dx <= 64 and -195 <= dy <= -20
+
     # ── кадры ────────────────────────────────────────────────────────────
     def _frame(self) -> None:
         measuring = self._frame_timings.remaining > 0
@@ -5590,14 +5599,20 @@ class Pet(QWidget):
                 self.bubble_win.hide()
             return
         self.bubble_hover = self.bubble_win.cursor_over_content()
+        self._hover_paused = self._hover_body()
+        if (self._hover_paused and not self.airborne and not self.dragging
+                and self.activity in ('walk', 'chase', 'lean_go')):
+            self.vx = self.vy = 0.0
+            self.start('idle', 2.0)
         if self.dragging:
             self._swing(dt_)
         elif self.airborne:
             self._fall(dt_)
         else:
             self._act(dt_, now)
-            self._check_chase(now)
-            self._check_cursor_social(now)
+            if not self._hover_paused:
+                self._check_chase(now)
+                self._check_cursor_social(now)
         self._face(now)
         self._fade(dt_)
         self._place()
@@ -5956,7 +5971,7 @@ class Pet(QWidget):
         hx, hy = self.px, self.py - 108 * self.s
         dx, dy = cur.x() - hx, cur.y() - hy
         d = math.hypot(dx, dy)
-        free = self.activity in GAZE_FREE_ACTS
+        free = self.activity in GAZE_FREE_ACTS and not self._hover_paused
         # курсор давно стоит — оглядывается по сторонам, иногда смотрит прямо на тебя
         if free and now - self._cur_moved_t > 4.0 and now > self._gaze_next:
             self._gaze_next = now + random.uniform(2.5, 6.5)
@@ -5964,7 +5979,10 @@ class Pet(QWidget):
                                          (0.0, 0.0))), now + random.uniform(1.0, 1.9))
         if self._gaze is not None and (now > self._gaze[1] or now - self._cur_moved_t < 0.4 or not free):
             self._gaze = None
-        if self._gaze is not None:
+        if self._hover_paused:
+            self._gaze = None
+            tgt = (0.0, -0.1)
+        elif self._gaze is not None:
             tgt = self._gaze[0]
         elif d < 1100 and self.activity not in ("sleep", "work_sit", "work_stand", "nap_desk", "newspaper"):
             k = min(1.0, d / (140 * self.s)) / max(d, 1)
