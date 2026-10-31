@@ -8508,9 +8508,12 @@ def _nicholas_wav_bytes(data: bytes, rate: int) -> bytes:
     return memory.getvalue()
 
 
-def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float) -> bool:
-    """Заканчиваем запись, когда после речи наступила достаточная тишина."""
-    return last_speech is not None and now - begin >= 0.9 and now - last_speech >= 0.5
+def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float,
+                             *, quick: bool = False) -> bool:
+    """Завершаем речь по тишине; короткая пауза — только после подтверждения имени."""
+    silence = 0.38 if quick else 0.5
+    minimum = 0.75 if quick else 0.9
+    return last_speech is not None and now - begin >= minimum and now - last_speech >= silence
 
 
 def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") -> float:
@@ -8586,6 +8589,8 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
         chunks = []
         begin = time.monotonic()
         last_speech = None
+        audio_seconds = 0.0
+        fast_wake = False
         noise_floor = 100.0
         while not stop.is_set() and time.monotonic() - begin < 20.0:
             kernel.WaitForSingleObject(event, 50 if on_chunk is not None else 100)
@@ -8595,8 +8600,9 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                 if hdr.dwBytesRecorded:
                     samples = ctypes.string_at(hdr.lpData, hdr.dwBytesRecorded)
                     chunks.append(samples)
-                    if on_chunk is not None:
-                        on_chunk(samples, rate)
+                    audio_seconds += len(samples) / (rate * 2)
+                    if on_chunk is not None and on_chunk(samples, rate):
+                        fast_wake = True
                     values = array_mod.array("h")
                     values.frombytes(samples[:len(samples) & ~1])
                     subsample = values[::16]
@@ -8604,14 +8610,14 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                              / max(1, len(subsample))) ** 0.5
                     threshold = nicholas_voice_threshold(noise_floor, sensitivity)
                     if power > threshold:
-                        last_speech = time.monotonic()
+                        last_speech = audio_seconds
                     else:
                         noise_floor = 0.96 * noise_floor + 0.04 * power
                 rc = mm.waveInAddBuffer(device, ctypes.byref(hdr), ctypes.sizeof(hdr))
                 if rc != 0:
                     raise OSError(f"Продолжение записи: код {rc}")
             elapsed = time.monotonic() - begin
-            if nicholas_speech_endpoint(begin, last_speech, time.monotonic()):
+            if nicholas_speech_endpoint(0.0, last_speech, audio_seconds, quick=fast_wake):
                 break
             if last_speech is None and elapsed > 3.5:
                 return b""
@@ -8972,6 +8978,7 @@ class NicholasWakeListener(QObject):
                             heard_name, time.monotonic(), final=result is not None):
                         early_ack = True
                         self.acknowledged.emit()
+                    return early_ack
 
                 try:
                     wav = _nicholas_record_microphone(
