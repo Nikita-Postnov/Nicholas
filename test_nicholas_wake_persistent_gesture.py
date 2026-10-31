@@ -43,7 +43,9 @@ def load_methods():
     }
     strength = next(node for node in TREE.body
                     if isinstance(node, ast.FunctionDef) and node.name == "nicholas_listening_strength")
-    code = ast.Module(body=[helper, strength, *functions], type_ignores=[])
+    stale = next(node for node in TREE.body
+                 if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_gesture_stale")
+    code = ast.Module(body=[helper, strength, stale, *functions], type_ignores=[])
     exec(compile(code, "Nicholas.py", "exec"), ctx)
     return ctx["start"], ctx["_finish_hands"]
 

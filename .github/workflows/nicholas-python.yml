@@ -27,6 +27,6 @@ jobs:
       - name: Test private GitHub fallback for Nicholas updates
         run: python -m unittest -v tests.test_nicholas_github_fallback
       - name: Test continuous voice session
-        run: python -m unittest test_voice_session test_voice_session_routing test_continuous_wake_integration test_wake_silence_endpoint test_voice_fast_endpoint test_distinct_wake_gesture test_wake_gesture_source test_wake_rearm_thread_race test_adaptive_mic_threshold test_polite_voice_commands test_natural_window_phrases test_custom_voice_aliases test_voice_macros -v
+        run: python -m unittest test_voice_session test_voice_session_routing test_continuous_wake_integration test_wake_silence_endpoint test_voice_fast_endpoint test_distinct_wake_gesture test_wake_stale_release test_wake_gesture_source test_wake_rearm_thread_race test_adaptive_mic_threshold test_polite_voice_commands test_natural_window_phrases test_custom_voice_aliases test_voice_macros -v
       - name: Test Portable builder
         run: python -m unittest discover -s tests -p "test_build_portable.py" -v

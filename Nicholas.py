@@ -3838,6 +3838,14 @@ HAND_RELAXED = {"idle", "whistle", "happy", "think", "watch", "phone", "coffee",
 SPEECH_MULT = {"short": 0.7, "normal": 1.0, "long": 1.6}
 
 
+def nicholas_wake_gesture_stale(started: float, last_progress: float, now: float) -> bool:
+    if now < started:
+        return False
+    return now - started >= 12.0 or (
+        now - started >= 3.0 and now - max(started, last_progress) >= 2.5
+    )
+
+
 def nicholas_listening_strength(elapsed: float, release_elapsed: float | None = None) -> float:
     if elapsed < 0:
         return 0.0
@@ -6841,6 +6849,13 @@ class Pet(QWidget):
                 pose.hand_shape = (pose.hand_shape[0], "open")
         wake_started = getattr(self, "_wake_ack_t0", -1e9)
         wake_released = getattr(self, "_wake_ack_released_at", None)
+        wake_listener = getattr(getattr(self, "parent_app", None), "wake", None)
+        if wake_released is None and wake_started > 0:
+            progress_at = getattr(wake_listener, "last_wake_progress_at", wake_started)
+            if (getattr(wake_listener, "paused", False)
+                    or nicholas_wake_gesture_stale(wake_started, progress_at, now)):
+                self.release_wake_ack()
+                wake_released = getattr(self, "_wake_ack_released_at", None)
         wake_elapsed = now - wake_started
         strength = nicholas_listening_strength(
             wake_elapsed, None if wake_released is None else now - wake_released
@@ -8906,6 +8921,8 @@ class NicholasWakeListener(QObject):
         self.last_vosk_finalize_ms = None
         self.last_window_action_ms = None
         self.last_wake_ack_at = 0.0
+        self.last_wake_progress_at = 0.0
+        self._last_wake_command_progress = ""
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
@@ -8978,6 +8995,7 @@ class NicholasWakeListener(QObject):
                 words = []
                 early_ack = False
                 evidence = WakeWordEvidence()
+                self._last_wake_command_progress = ""
 
                 def process_audio_chunk(pcm, rate):
                     nonlocal recognizer, early_ack
@@ -8998,6 +9016,10 @@ class NicholasWakeListener(QObject):
                     partial = ("" if result is not None else
                                str(json.loads(recognizer.PartialResult()).get("partial") or ""))
                     phrase_now = " ".join((*segments, partial)).strip()
+                    progress_command = remaining_nicholas_command(phrase_now)
+                    if progress_command and progress_command != self._last_wake_command_progress:
+                        self._last_wake_command_progress = progress_command
+                        self.last_wake_progress_at = time.monotonic()
                     return nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
@@ -12240,6 +12262,7 @@ class NicholasApp(QObject):
         if not self._wake_gesture_early:
             self._wake_gesture_early = True
             self.wake.last_wake_ack_at = time.time()
+            self.wake.last_wake_progress_at = time.monotonic()
             self.pet.start("wake_ack", 2.4)
             self.pet.update()
 
