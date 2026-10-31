@@ -8644,8 +8644,35 @@ NICHOLAS_VOSK_SHA256 = "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5
 
 
 def contains_nicholas_wake(phrase: str) -> bool:
-    return bool(isinstance(phrase, str) and
-                re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е")))
+    if not isinstance(phrase, str):
+        return False
+    normalized = phrase.casefold().replace("ё", "е").strip()
+    return bool(re.match(
+        r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас(?!\w)",
+        normalized,
+    ))
+
+
+class WakeWordEvidence:
+    def __init__(self):
+        self.hits = 0
+        self.first_at = None
+        self.confirmed = False
+
+    def observe(self, heard: bool, now: float, *, final: bool = False) -> bool:
+        if self.confirmed:
+            return False
+        if not heard:
+            self.hits = 0
+            self.first_at = None
+            return False
+        if self.first_at is None:
+            self.first_at = now
+        self.hits += 1
+        if final or (self.hits >= 3 and now - self.first_at >= 0.18):
+            self.confirmed = True
+            return True
+        return False
 
 
 def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bool]:
@@ -8659,7 +8686,10 @@ def nicholas_wake_stream_result(recognizer, pcm: bytes) -> tuple[dict | None, bo
 def remaining_nicholas_command(phrase: str) -> str:
     if not isinstance(phrase, str):
         return ""
-    match = re.search(r"(?<!\w)николас(?!\w)", phrase.casefold().replace("ё", "е"))
+    match = re.match(
+        r"^\s*(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас(?!\w)",
+        phrase.casefold().replace("ё", "е"),
+    )
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
 
 
@@ -8821,7 +8851,6 @@ class NicholasWakeListener(QObject):
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
         self.last_recognized_phrase = ""
-        self.followup_deadline = 0.0
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
@@ -8891,6 +8920,7 @@ class NicholasWakeListener(QObject):
                 segments = []
                 words = []
                 early_ack = False
+                evidence = WakeWordEvidence()
 
                 def process_audio_chunk(pcm, rate):
                     nonlocal recognizer, early_ack
@@ -8901,7 +8931,8 @@ class NicholasWakeListener(QObject):
                     if result is not None:
                         segments.append(str(result.get("text") or ""))
                         words.extend(result.get("result") or [])
-                    if heard_name and not early_ack:
+                    if evidence.observe(
+                            heard_name, time.monotonic(), final=result is not None):
                         early_ack = True
                         self.acknowledged.emit()
 
@@ -8922,39 +8953,15 @@ class NicholasWakeListener(QObject):
                 words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
-                if not contains_nicholas_wake(phrase):
-                    #НП: Только безопасная известная команда допускает близкое звучание имени.
-                    alias = re.match(r"^\\s*(?:эй[ ,!:.—-]+)?(никола|николай)[ ,!:.—-]+(.+)$",
-                                     phrase.casefold().replace("ё", "е"))
-                    if alias:
-                        action = parse_windows_pc_command(alias.group(2).strip())
-                        if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
-                            phrase = phrase[:alias.start(1)] + "николас" + phrase[alias.end(1):]
-                now = time.monotonic()
-                exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
-                if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать") and now < self.followup_deadline:
-                    self.followup_deadline = 0.0
+                heard_name = contains_nicholas_wake(phrase)
+                self.observed.emit(heard_name)
+                if not heard_name:
                     self.healthy.emit()
                     continue
-                heard_name = contains_nicholas_wake(phrase)
-                followup = bool(phrase and not heard_name and now < self.followup_deadline)
-                self.observed.emit(heard_name)
-                if heard_name or followup:
-                    if followup:
-                        exit_phrase = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
-                        if exit_phrase in ("спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать"):
-                            self.followup_deadline = 0.0
-                            self.healthy.emit()
-                            continue
-                        phrase = "николас " + phrase
-                        command_audio = wav
-                    else:
-                        command_audio = trim_nicholas_wake_audio(wav, words)
-                    self.followup_deadline = now + 12.0
-                    stop.set()
-                    self.detected.emit(command_audio, phrase)
-                    break
-                self.healthy.emit()
+                command_audio = trim_nicholas_wake_audio(wav, words)
+                stop.set()
+                self.detected.emit(command_audio, phrase)
+                break
         except Exception as exc:
             if not stop.is_set():
                 self.notice.emit("Ошибка голосовой активации: " + str(exc)[:160])
@@ -10087,7 +10094,7 @@ class NPCoreChatDialog(QDialog):
         toolbar.addWidget(self.clear_chat_button)
         lay.addLayout(toolbar)
         footer = QHBoxLayout()
-        self.status = QLabel("Голос: при открытии включается микрофон · запись отправляется в NPCore")
+        self.status = QLabel("Нажми «Говорить», чтобы записать команду вручную.")
         self.status.setWordWrap(True)
         self.status.setMinimumWidth(0)
         self.mic_button = QPushButton("🎙 Говорить")
@@ -10115,8 +10122,15 @@ class NPCoreChatDialog(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self.app.wake.pause()
+        self._voice_auto = False
+        self.mic_button.setText("🎙 Говорить")
+        self.status.setText("Голосовая запись не запущена. Нажми «Говорить».")
+
+    def activate_voice_after_wake(self):
+        if not self.isVisible():
+            return
         self._voice_auto = True
-        QTimer.singleShot(180, self._start_voice)
+        QTimer.singleShot(0, self._start_voice)
 
     def hideEvent(self, event):
         talker = getattr(self.app, "speech", None)
@@ -12199,6 +12213,7 @@ class NicholasApp(QObject):
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
         if not command:
+            dlg.activate_voice_after_wake()
             return
         if not self.rem.connected:
             dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
