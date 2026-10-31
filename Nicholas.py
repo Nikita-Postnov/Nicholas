@@ -9546,6 +9546,39 @@ def is_npcore_task_followup(text: str, focus) -> bool:
     ))
 
 
+def explicit_chrome_request(text: str) -> bool:
+    if not parse_browser_open_intent(text):
+        return False
+    normalized = text.casefold().replace("ё", "е")
+    return bool(re.search(r"\\b(?:google chrome|гугл хром|кукол хром|хром)\\b", normalized))
+
+
+def open_nicholas_browser(text: str) -> str:
+    if explicit_chrome_request(text):
+        import winreg
+        candidates = []
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(hive, r"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe") as key:
+                    candidates.append(winreg.QueryValueEx(key, None)[0])
+            except OSError:
+                pass
+        for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            root = os.environ.get(name)
+            if root:
+                candidates.append(str(Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"))
+        for raw in candidates:
+            path = Path(str(raw).strip('"'))
+            if path.is_file() and not path.is_symlink() and path.name.casefold() == "chrome.exe":
+                subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                                 close_fds=True, creationflags=CREATE_NO_WINDOW)
+                return "Открыл Google Chrome."
+        return "Google Chrome не найден. Установи Chrome или укажи путь в разрешённых программах."
+    import webbrowser
+    return ("Открыл браузер по умолчанию." if webbrowser.open("about:blank") else
+            "Не удалось открыть браузер по умолчанию.")
+
+
 def parse_browser_open_intent(text: str) -> bool:
     if not isinstance(text, str) or not 0 < len(text) <= 150:
         return False
@@ -10844,10 +10877,10 @@ class NPCoreChatDialog(QDialog):
                     self._resume_voice()
                 return True
             if parse_browser_open_intent(text):
-                import webbrowser
-                launched = webbrowser.open("about:blank")
-                message = ("Открыл браузер по умолчанию." if launched else
-                           "Не удалось открыть браузер по умолчанию.")
+                try:
+                    message = open_nicholas_browser(text)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    message = "Не удалось открыть браузер: " + str(exc)[:160]
                 self.status.setText(message)
                 self.transcript.appendPlainText("\nТы: " + text + "\nНиколас: " + message)
                 self.edit.clear()
