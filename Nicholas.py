@@ -3346,7 +3346,7 @@ DEFAULT_STATE = {
     "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
-    "opacity": 1.0, "hover_solid": False, "transparency_mode": False,  # изначально полностью непрозрачный
+    "opacity": 1.0, "hover_solid": False, "click_through": True, "transparency_mode": False,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
     "x_frac": 0.82, "first_seen": "", "energy": 80.0, "mood": 65.0, "saved_at": 0.0,
@@ -4623,9 +4623,9 @@ class Pet(QWidget):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                          | Qt.WindowType.NoDropShadowWindowHint
-                         | Qt.WindowType.WindowTransparentForInput)
+                         | (Qt.WindowType.WindowTransparentForInput if state.get("click_through", True) else Qt.WindowType(0)))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(state.get("click_through", True)))
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)                      # брось на него текст — запишет в NPCore
         self._drag_text_t = 0.0
@@ -13015,6 +13015,11 @@ class NicholasApp(QObject):
         transparency.setChecked(bool(st.get("transparency_mode", False)))
         transparency.setToolTip("Выключено: Николас полностью непрозрачный. Включено: 50%, под курсором — 100%.")
         transparency.toggled.connect(self._toggle_transparency)
+        click_through = settings.addAction("Пропускать клики")
+        click_through.setCheckable(True)
+        click_through.setChecked(bool(st.get("click_through", True)))
+        click_through.setToolTip("Включено: клики проходят к окнам под Николасом; перемещение — Ctrl + левая кнопка. Выключено: Николас принимает клики мыши.")
+        click_through.toggled.connect(self._toggle_click_through)
         size = settings.addMenu("Размер")
         g2 = QActionGroup(size)
         for key, name in (("S", "Маленький"), ("M", "Обычный"), ("L", "Большой")):
@@ -13347,6 +13352,18 @@ class NicholasApp(QObject):
         self.state[key] = value
         save_state(self.state)
         self.pet._refresh_look()
+
+    def _toggle_click_through(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self.state["click_through"] = enabled
+        save_state(self.state)
+        pet = self.pet
+        was_visible = pet.isVisible()
+        pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
+        pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)
+        if was_visible:
+            pet.show()
+            pet._keep_on_top()
 
     def _toggle_transparency(self, enabled: bool) -> None:
         enabled = bool(enabled)
