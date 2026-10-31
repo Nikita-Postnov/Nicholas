@@ -13355,9 +13355,14 @@ class NicholasApp(QObject):
 
     def _toggle_click_through(self, enabled: bool) -> None:
         enabled = bool(enabled)
-        pet = self.pet
         self.state["click_through"] = enabled
         save_state(self.state)
+        QTimer.singleShot(0, lambda: self._apply_click_through(enabled))
+
+    def _apply_click_through(self, enabled: bool) -> None:
+        if bool(self.state.get("click_through", True)) != enabled:
+            return
+        pet = self.pet
         was_visible = pet.isVisible()
         pet.hide()
         flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -13370,6 +13375,33 @@ class NicholasApp(QObject):
         if was_visible:
             pet.show()
             pet._keep_on_top()
+        if IS_WIN:
+            QTimer.singleShot(100, lambda: self._sync_click_through_native(enabled))
+
+    def _sync_click_through_native(self, enabled: bool) -> None:
+        if not IS_WIN or bool(self.state.get("click_through", True)) != enabled:
+            return
+        pet = self.pet
+        hwnd = int(pet.winId())
+        user32 = ctypes.windll.user32
+        getter = user32.GetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.GetWindowLongW
+        setter = user32.SetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.SetWindowLongW
+        getter.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        getter.restype = ctypes.c_ssize_t
+        setter.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+        setter.restype = ctypes.c_ssize_t
+        previous = getter(hwnd, -20)
+        mask = 0x00000020
+        expected = (previous | mask) if enabled else (previous & ~mask)
+        if previous != expected:
+            setter(hwnd, -20, expected)
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        user32.SetWindowPos.restype = ctypes.c_int
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0020)
+        actual = getter(hwnd, -20)
+        log.info("Nicholas click-through: enabled=%s hwnd=%s exstyle=0x%08X transparent=%s",
+                 enabled, hwnd, actual & 0xFFFFFFFF, bool(actual & mask))
 
     def _toggle_transparency(self, enabled: bool) -> None:
         enabled = bool(enabled)
