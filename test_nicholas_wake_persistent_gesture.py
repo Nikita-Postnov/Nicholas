@@ -42,10 +42,12 @@ def load_methods():
         "natural_bend": lambda side, point, previous: 1,
     }
     strength = next(node for node in TREE.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "nicholas_listening_strength")
+                    if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_overlay_strength")
     stale = next(node for node in TREE.body
                  if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_gesture_stale")
-    code = ast.Module(body=[helper, strength, stale, *functions], type_ignores=[])
+    overlay = next(node for node in TREE.body
+                   if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_overlay_strength")
+    code = ast.Module(body=[helper, strength, overlay, stale, *functions], type_ignores=[])
     exec(compile(code, "Nicholas.py", "exec"), ctx)
     return ctx["start"], ctx["_finish_hands"]
 
@@ -117,6 +119,14 @@ class NicholasWakePersistentGestureTests(unittest.TestCase):
         self.finish(pet, frame, "idle", pet._wake_ack_t0 + 0.5)
         self.assertLess(frame.hands[1][1], -75)
         self.assertEqual(frame.hand_shape[1], "palm")
+
+    def test_hand_is_down_before_any_wake_name(self):
+        for activity in ("idle", "work_sit", "sit_edge"):
+            pet = FakePet()
+            frame = pose()
+            self.finish(pet, frame, activity, 12345.0)
+            self.assertNotEqual(frame.hand_shape[1], "palm")
+            self.assertGreater(frame.hands[1][1], -60)
 
     def test_after_duration_regular_idle_motion_is_restored(self):
         pet = FakePet()
