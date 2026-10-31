@@ -10905,9 +10905,10 @@ class NPCoreChatDialog(QDialog):
         self._close_clarification_until = 0.0
         if time.monotonic() > deadline:
             return False
-        if phrase in WINDOW_NAME_ALIASES:
+        corrected = {"кикулятор": "калькулятор", "кекулятор": "калькулятор"}.get(phrase, phrase)
+        if corrected in WINDOW_NAME_ALIASES:
             result = execute_named_window_action(
-                "window_close", phrase, self.app.state.get("allowed_programs", []))
+                "window_close", corrected, self.app.state.get("allowed_programs", []))
             self.transcript.appendPlainText(
                 "\nТы" + (" (голос)" if is_voice else "") + ": " + text
                 + "\nНиколас: " + result)
@@ -10915,7 +10916,14 @@ class NPCoreChatDialog(QDialog):
             self.edit.clear()
             self._resume_voice()
             return True
-        return False
+        self._close_clarification_until = time.monotonic() + 20.0
+        self.status.setText("Не расслышал название приложения. Что именно закрыть?")
+        self.transcript.appendPlainText(
+            "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+            + "\nНиколас: Не расслышал название приложения. Что именно закрыть?")
+        self.edit.clear()
+        self._resume_voice()
+        return True
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
