@@ -23,11 +23,12 @@ def isolated_wake_helpers():
 
 
 class FakeRecognizer:
-    def __init__(self, *, accepted=False, partial="", text="", words=None):
+    def __init__(self, *, accepted=False, partial="", text="", words=None, partial_words=None):
         self.accepted = accepted
         self.partial = partial
         self.text = text
         self.words = words or []
+        self.partial_words = partial_words or []
         self.received = []
 
     def AcceptWaveform(self, pcm):
@@ -35,7 +36,7 @@ class FakeRecognizer:
         return self.accepted
 
     def PartialResult(self):
-        return json.dumps({"partial": self.partial}, ensure_ascii=False)
+        return json.dumps({"partial": self.partial, "partial_result": self.partial_words}, ensure_ascii=False)
 
     def Result(self):
         return json.dumps({"text": self.text, "result": self.words}, ensure_ascii=False)
@@ -47,15 +48,27 @@ class WakeStreamingTests(unittest.TestCase):
         cls.fn = staticmethod(isolated_wake_helpers()["nicholas_wake_stream_result"])
 
     def test_name_detected_from_partial_before_phrase_ends(self):
-        recognizer = FakeRecognizer(partial="николас")
+        recognizer = FakeRecognizer(partial="николас", partial_words=[
+            {"word": "николас", "conf": 0.98, "start": 0.2, "end": 0.72}
+        ])
         result, heard = self.fn(recognizer, b"chunk")
         self.assertIsNone(result)
         self.assertTrue(heard)
         self.assertEqual(recognizer.received, [b"chunk"])
 
     def test_partial_name_with_command_detected_immediately(self):
-        recognizer = FakeRecognizer(partial="николас открой калькулятор")
+        recognizer = FakeRecognizer(partial="николас открой калькулятор", partial_words=[
+            {"word": "николас", "conf": 0.98, "start": 0.2, "end": 0.72}
+        ])
         self.assertTrue(self.fn(recognizer, b"voice")[1])
+
+    def test_unverified_partial_name_is_not_a_wake_event(self):
+        for words in ([], [{"word": "николас"}],
+                      [{"word": "николас", "conf": 0.62, "start": 0.2, "end": 0.7}]):
+            with self.subTest(words=words):
+                self.assertFalse(self.fn(
+                    FakeRecognizer(partial="николас", partial_words=words), b"noise"
+                )[1])
 
     def test_incomplete_or_similar_words_are_not_accepted(self):
         for phrase in ("нико", "никол", "николасовый", "николай", "никаких задач"):
@@ -67,7 +80,8 @@ class WakeStreamingTests(unittest.TestCase):
             FakeRecognizer(
                 accepted=True,
                 text="николас открой калькулятор",
-                words=[{"word": "николас", "end": 0.6}, {"word": "открой", "end": 1.1}],
+                words=[{"word": "николас", "start": 0.1, "end": 0.6, "conf": 0.98},
+                       {"word": "открой", "start": 0.7, "end": 1.1, "conf": 0.95}],
             ),
             b"voice",
         )
