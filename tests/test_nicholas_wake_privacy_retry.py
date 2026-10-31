@@ -67,7 +67,10 @@ class TestWakePrivacy(unittest.TestCase):
     def test_vosk_uses_word_times_and_collects_all_segment_results(self):
         source = ast.unparse(method(LISTENER, "_listen"))
         self.assertIn("recognizer.SetWords(True)", source)
-        self.assertIn("recognizer.Result()", source)
+        self.assertIn("nicholas_wake_stream_result(recognizer, pcm)", source)
+        streaming = ast.unparse(function("nicholas_wake_stream_result"))
+        self.assertIn("recognizer.Result()", streaming)
+        self.assertIn("recognizer.PartialResult()", streaming)
         self.assertIn("recognizer.FinalResult()", source)
         self.assertIn("words.extend(", source)
         self.assertIn("trim_nicholas_wake_audio(wav, words)", source)
@@ -116,6 +119,8 @@ class FakeApp:
         self.wake = FakeWake()
         self.state = {"wake_by_name": True}
         self._quitting = False
+        self.pet = Mock()
+        self._wake_gesture_early = False
 
 
 class TestWakeErrorRecovery(unittest.TestCase):
