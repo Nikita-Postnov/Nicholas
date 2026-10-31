@@ -10172,11 +10172,13 @@ class NPCoreChatDialog(QDialog):
             self._voice_auto = False
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Для голосового разговора подключи Николаса к NPCore")
+            self.app.wake.resume()
             return
         if not IS_WIN:
             self._voice_auto = False
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Запись микрофона поддерживается в Windows")
+            self.app.wake.resume()
             return
         self.app.wake.pause()
         if not self.microphone.start():
@@ -10190,8 +10192,9 @@ class NPCoreChatDialog(QDialog):
         if serial != self.microphone.serial:
             return
         self._voice_running = False
+        self._voice_auto = False
         self.mic_button.setText("🎙 Говорить")
-        if not self._voice_auto and self.isVisible():
+        if self.isVisible():
             self.app.wake.resume()
         if self.microphone.discard or not self.isVisible():
             return
@@ -10446,9 +10449,9 @@ class NPCoreChatDialog(QDialog):
         self._resume_voice()
 
     def _resume_voice(self):
-        talker = getattr(self.app, "speech", None)
-        if self._voice_auto and self.isVisible() and not getattr(talker, "active", False):
-            QTimer.singleShot(400, self._start_voice)
+        self._voice_auto = False
+        if self.isVisible() and not self._voice_running:
+            self.app.wake.resume()
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
