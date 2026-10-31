@@ -5484,6 +5484,7 @@ class Pet(QWidget):
 
     # ── мышь ─────────────────────────────────────────────────────────────
     def mousePressEvent(self, e) -> None:
+        log.info('Nicholas mousePressEvent: button=%s click_through=%s', int(e.button().value), self.st.get('click_through', True))
         if e.button() == Qt.MouseButton.LeftButton:
             self.press_pos = e.globalPosition()
             px, py = self._palm_on_screen()
@@ -13402,6 +13403,10 @@ class NicholasApp(QObject):
         actual = getter(hwnd, -20)
         log.info("Nicholas click-through: enabled=%s hwnd=%s exstyle=0x%08X transparent=%s",
                  enabled, hwnd, actual & 0xFFFFFFFF, bool(actual & mask))
+        log.info("Nicholas input Qt: flag=%s attribute=%s visible=%s hwnd=%s",
+                 bool(pet.windowFlags() & Qt.WindowType.WindowTransparentForInput),
+                 pet.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
+                 pet.isVisible(), int(pet.winId()))
 
     def _toggle_transparency(self, enabled: bool) -> None:
         enabled = bool(enabled)
