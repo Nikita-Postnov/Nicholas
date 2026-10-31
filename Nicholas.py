@@ -13372,7 +13372,10 @@ class NicholasApp(QObject):
         if enabled:
             flags |= Qt.WindowType.WindowTransparentForInput
         pet.setWindowFlags(flags)
+        pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
         pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)
+        if not enabled:
+            pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, False)
         if was_visible:
             pet.show()
             pet._keep_on_top()
