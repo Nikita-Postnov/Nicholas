@@ -94,7 +94,7 @@ class NicholasWakeHandTests(unittest.TestCase):
         self.assertLess(trigger.index('pet.start("wake_ack", 2.4)'),
                         trigger.index('parse_windows_pc_command('))
         self.assertIn('execute_windows_pc_command(action)', trigger)
-        self.assertIn('self.wake.resume()', trigger)
+        self.assertIn('self._npcore_chat._resume_voice()', trigger)
 
 
 if __name__ == "__main__":
