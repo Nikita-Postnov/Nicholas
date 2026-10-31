@@ -8882,9 +8882,11 @@ class NicholasWakeListener(QObject):
         QTimer.singleShot(150, self.refresh)
 
     def refresh(self):
+        chat = self.app._npcore_chat
+        chat_recording = (chat is not None and chat.isVisible()
+                          and (chat._voice_auto or chat._voice_running))
         if (self.app._quitting or self.paused or
-                not self.app.state.get("wake_by_name", True) or
-                (self.app._npcore_chat is not None and self.app._npcore_chat.isVisible())):
+                not self.app.state.get("wake_by_name", True) or chat_recording):
             self.stop()
             if not self.app.state.get("wake_by_name", True):
                 self.set_status("Выключено")
@@ -10121,7 +10123,6 @@ class NPCoreChatDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.app.wake.pause()
         self._voice_auto = False
         self.mic_button.setText("🎙 Говорить")
         self.status.setText("Голосовая запись не запущена. Нажми «Говорить».")
@@ -10177,6 +10178,7 @@ class NPCoreChatDialog(QDialog):
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Запись микрофона поддерживается в Windows")
             return
+        self.app.wake.pause()
         if not self.microphone.start():
             QTimer.singleShot(300, self._start_voice)
             return
@@ -10189,6 +10191,8 @@ class NPCoreChatDialog(QDialog):
             return
         self._voice_running = False
         self.mic_button.setText("🎙 Говорить")
+        if not self._voice_auto and self.isVisible():
+            self.app.wake.resume()
         if self.microphone.discard or not self.isVisible():
             return
         if problem:
