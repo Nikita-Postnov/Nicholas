@@ -10919,6 +10919,37 @@ class NPCoreChatDialog(QDialog):
             return
         text = pending["text"]
         if (not err and isinstance(data, dict) and data.get("ok") is True
+                and data.get("intent") == "windows_target"):
+            action, target = data.get("action"), data.get("target")
+            target = " ".join(target.casefold().replace("ё", "е").split()) if isinstance(target, str) else ""
+            phrase_normalized = " ".join(text.casefold().replace("ё", "е").split())
+            if (2 <= len(target) <= 65
+                    and re.search(r"(?<!\w)" + re.escape(target) + r"(?!\w)", phrase_normalized)
+                    and (action in NAMED_WINDOW_ACTIONS or action == "program_open")):
+                if action == "program_open":
+                    phrase = "открой " + target
+                    handler = getattr(self.app, "run_allowed_program_command", None)
+                    if callable(handler) and handler(phrase, self, is_voice=False) is not None:
+                        return
+                    outcome = "Приложение не разрешено. Добавь его EXE в меню «Разрешённые программы»."
+                elif action == "window_close" and russian_question(
+                        self, "Подтверждение закрытия",
+                        f"ИИ предложил закрыть окно «{target}». Подтвердить?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    outcome = "Закрытие отменено."
+                else:
+                    outcome = execute_named_window_action(
+                        action, target, self.app.state.get("allowed_programs", []))
+                self._task_focus = None
+                self.status.setText(outcome)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if pending["is_voice"] else "") + ": " + text
+                    + "\nНиколас: " + outcome)
+                self.edit.clear()
+                self._resume_voice()
+                return
+        if (not err and isinstance(data, dict) and data.get("ok") is True
                 and data.get("intent") == "windows"
                 and type(data.get("action")) is str
                 and data["action"] in WINDOWS_PC_TITLES):
