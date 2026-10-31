@@ -20,11 +20,12 @@ class ClickThroughToggleTests(unittest.TestCase):
 
     def test_input_is_restored_after_repeated_toggles(self):
         code = find_toggle()
-        self.assertIn('setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)', code)
-        self.assertIn('setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)', code)
-        self.assertIn('current & ~32', code)
-        self.assertIn('current | 32', code)
-        self.assertIn('QTimer.singleShot(0, apply_native_input)', code)
+        self.assertIn('pet.hide()', code)
+        self.assertIn('pet.setWindowFlags(flags)', code)
+        self.assertIn('flags |= Qt.WindowType.WindowTransparentForInput', code)
+        self.assertIn('pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)', code)
+        self.assertLess(code.index('pet.hide()'), code.index('pet.setWindowFlags(flags)'))
+        self.assertLess(code.index('pet.setWindowFlags(flags)'), code.index('pet.show()'))
 
     def test_does_not_change_ctrl_drag_implementation(self):
         self.assertIn('def _poll_ctrl_drag(self)', source)
