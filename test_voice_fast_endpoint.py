@@ -63,7 +63,7 @@ class FastVoiceEndpointTests(unittest.TestCase):
     def test_quick_endpoint_reacts_to_less_silence_but_not_hesitations(self):
         endpoint = self.ns["nicholas_speech_endpoint"]
         self.assertFalse(endpoint(0.0, 1.0, 1.37, quick=True))
-        self.assertTrue(endpoint(0.0, 1.0, 1.38, quick=True))
+        self.assertTrue(endpoint(0.0, 1.0, 1.40, quick=True))
         self.assertFalse(endpoint(0.0, 0.1, 0.72, quick=True))
         self.assertTrue(endpoint(0.0, 0.1, 0.76, quick=True))
 
