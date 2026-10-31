@@ -11328,7 +11328,7 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Последнее подтверждение имени для жеста",
          dt.datetime.fromtimestamp(app.wake.last_wake_ack_at).strftime("%H:%M:%S")
          if getattr(app.wake, "last_wake_ack_at", 0) else "Не было"),
-        ("Текущая анимация персонажа", str(getattr(app.pet, "activity", "неизвестно"))),
+        ("Текущая анимация персонажа", str(getattr(getattr(app, "pet", None), "activity", "неизвестно"))),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Длительность захвата и потокового распознавания",
          str(app.wake.last_audio_capture_ms) + " мс"
