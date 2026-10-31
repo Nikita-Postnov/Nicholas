@@ -9453,6 +9453,8 @@ def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     for action, variants in WINDOWS_PC_PHRASES.items():
         if phrase in variants:
             return action
+    if phrase == "открою калькулятор":
+        return "calculator"
     return normalize_voice_aliases(aliases).get(phrase) if aliases else None
 
 
@@ -9509,8 +9511,7 @@ def available_windows_targets():
         try:
             if not u.IsWindowVisible(hwnd):
                 return True
-            if u.GetWindowLongW(hwnd, -20) & (0x80 | 0x08000000):
-                return True
+            ex_style = u.GetWindowLongW(hwnd, -20)
             length = u.GetWindowTextLengthW(hwnd)
             if not 0 < length < 1024:
                 return True
@@ -9525,6 +9526,13 @@ def available_windows_targets():
             class_buffer = ctypes.create_unicode_buffer(256)
             window_class = (class_buffer.value if u.GetClassNameW(
                 hwnd, class_buffer, len(class_buffer)) else "")
+            if ex_style & (0x80 | 0x08000000):
+                packaged_calculator = (
+                    title.value.strip().casefold() in ("calculator", "калькулятор")
+                    and window_class.casefold() in WINDOW_PACKAGED_CLASSES
+                )
+                if not packaged_calculator:
+                    return True
             exe, image_path = "", ""
             process = k.OpenProcess(0x1000, 0, pid.value)
             if process:
@@ -9545,6 +9553,16 @@ def available_windows_targets():
 
     if not u.EnumWindows(enum_callback(collect), None):
         raise OSError("Не удалось получить список окон Windows")
+    known = {item[0] for item in candidates}
+    u.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    u.FindWindowW.restype = vp
+    for window_class in ("WinUIDesktopWin32WindowClass", "ApplicationFrameWindow",
+                         "Windows.UI.Core.CoreWindow"):
+        for caption in ("Calculator", "Калькулятор"):
+            handle = u.FindWindowW(window_class, caption)
+            if handle and int(handle) not in known and u.IsWindowVisible(handle):
+                candidates.append((int(handle), "", caption, "", window_class))
+                known.add(int(handle))
     return candidates
 
 
@@ -9646,9 +9664,11 @@ def find_visible_window(target: str, candidates, allowed_programs=()):
              and window_class.casefold() in WINDOW_PACKAGED_CLASSES)
         )
         localized_exact_title = caption in WINDOW_LOCALIZED_TITLES.get(query, ())
-        localized_app_title = (
-            localized_exact_title and exe not in WINDOW_BROWSER_IMAGES
-        )
+        if query in WINDOW_LOCALIZED_TITLES and (
+                exe in WINDOW_BROWSER_IMAGES or
+                (localized_exact_title and not exe and not packaged)):
+            continue
+        localized_app_title = localized_exact_title and exe not in WINDOW_BROWSER_IMAGES
         score = 0
         if path and isinstance(path, str) and ntpath.normcase(path) in image_paths:
             score = 120
@@ -9838,6 +9858,17 @@ def builtin_window_matches(action: str, candidate) -> bool:
         "explorer": ("explorer.exe",),
         "taskmgr": ("taskmgr.exe",),
     }
+    if action == "calculator":
+        if executable.casefold() in names["calculator"]:
+            return True
+        window_class = candidate[4] if len(candidate) > 4 else ""
+        return (
+            title.strip().casefold() in ("calculator", "калькулятор")
+            and executable.casefold() not in WINDOW_BROWSER_IMAGES
+            and (executable.casefold() == "applicationframehost.exe"
+                 or (isinstance(window_class, str)
+                     and window_class.casefold() in WINDOW_PACKAGED_CLASSES))
+        )
     return executable.casefold() in names.get(action, ())
 
 
@@ -13064,7 +13095,7 @@ class NicholasApp(QObject):
             return
         target = ntpath.normcase(path)
         self._focus_window_when_ready(
-            lambda candidate: (len(candidate) == 4
+            lambda candidate: (len(candidate) >= 4
                 and isinstance(candidate[3], str)
                 and ntpath.normcase(candidate[3]) == target))
 
