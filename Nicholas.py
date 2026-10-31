@@ -3855,6 +3855,19 @@ def nicholas_listening_strength(elapsed: float, release_elapsed: float | None = 
     return rise * lower
 
 
+def nicholas_wake_overlay_strength(started: float | None, released: float | None,
+                                   now: float) -> float:
+    """Сила поднятой руки «слушаю» поверх любого занятия.
+
+    Пока обращения «Николас» ещё не было (started is None), рука опущена.
+    """
+    if started is None:
+        return 0.0
+    return nicholas_listening_strength(
+        now - started, None if released is None else now - released
+    )
+
+
 def nicholas_listening_pose(pose: Pose, elapsed: float, duration: float,
                            release_elapsed: float | None = None) -> None:
     strength = nicholas_listening_strength(elapsed, release_elapsed)
@@ -6847,19 +6860,16 @@ class Pet(QWidget):
                 w1, w2 = math.sin(now * 2.7), abs(math.sin(now * 3.4))
                 tgt[1] = [19.0 + 5.0 * w1, -60.0 - 10.0 * w2]
                 pose.hand_shape = (pose.hand_shape[0], "open")
-        wake_started = getattr(self, "_wake_ack_t0", -1e9)
+        wake_started = getattr(self, "_wake_ack_t0", None)
         wake_released = getattr(self, "_wake_ack_released_at", None)
         wake_listener = getattr(getattr(self, "parent_app", None), "wake", None)
-        if wake_released is None and wake_started > 0:
+        if wake_released is None and wake_started is not None:
             progress_at = getattr(wake_listener, "last_wake_progress_at", wake_started)
             if (getattr(wake_listener, "paused", False)
                     or nicholas_wake_gesture_stale(wake_started, progress_at, now)):
                 self.release_wake_ack()
                 wake_released = getattr(self, "_wake_ack_released_at", None)
-        wake_elapsed = now - wake_started
-        strength = nicholas_listening_strength(
-            wake_elapsed, None if wake_released is None else now - wake_released
-        )
+        strength = nicholas_wake_overlay_strength(wake_started, wake_released, now)
         wake_active = strength > 0.0
         if wake_active:
             tgt[1] = [23.5 + 12.5 * strength, -49.0 - 73.0 * strength]
