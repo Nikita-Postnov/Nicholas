@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE.read_text(encoding="utf-8-sig"))
 
 def load_helpers():
     names = {"contains_nicholas_wake", "verified_nicholas_wake",
-             "nicholas_wake_stream_result"}
+             "nicholas_wake_stream_result", "remaining_nicholas_command"}
     nodes = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
              and node.name in names]
     assert len(nodes) == len(names)
@@ -136,9 +136,9 @@ class NicholasWakeConfidenceTests(unittest.TestCase):
                       and node.name == "_listen")
         source = ast.unparse(listen)
         self.assertIn("recognizer.SetPartialWords(True)", source)
-        self.assertIn("verified_nicholas_wake(phrase, words)", source)
+        self.assertIn("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)", source)
         self.assertIn("evidence.observe(", source)
-        self.assertLess(source.index("verified_nicholas_wake(phrase, words)"),
+        self.assertLess(source.index("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)"),
                         source.index("self.detected.emit(command_audio, phrase)"))
 
 
