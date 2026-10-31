@@ -11,13 +11,13 @@ def source(name):
 class CloseClarificationTests(unittest.TestCase):
     def test_bare_close_starts_clarification_instead_of_npcore(self):
         method = source("_resolve_close_clarification")
-        self.assertIn('"закройте"', method)
+        self.assertIn("'закройте'", method)
         self.assertIn("Что именно закрыть?", method)
         self.assertIn("time.monotonic() + 20.0", method)
 
     def test_followup_uses_whitelisted_window_names(self):
         method = source("_resolve_close_clarification")
-        self.assertIn("phrase in WINDOW_NAME_ALIASES", method)
+        self.assertIn("corrected in WINDOW_NAME_ALIASES", method)
         self.assertIn("execute_named_window_action", method)
         self.assertIn("'window_close'", method)
 
