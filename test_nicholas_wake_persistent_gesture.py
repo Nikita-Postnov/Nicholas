@@ -42,7 +42,7 @@ def load_methods():
         "natural_bend": lambda side, point, previous: 1,
     }
     strength = next(node for node in TREE.body
-                    if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_overlay_strength")
+                    if isinstance(node, ast.FunctionDef) and node.name == "nicholas_listening_strength")
     stale = next(node for node in TREE.body
                  if isinstance(node, ast.FunctionDef) and node.name == "nicholas_wake_gesture_stale")
     overlay = next(node for node in TREE.body
