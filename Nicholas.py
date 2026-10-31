@@ -10445,6 +10445,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_quick_pending = None
         self._record_pending = None
         self._pc_intent_pending = None
+        self._wake_visible_session = False
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.resize(680, 580)
         self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
@@ -10871,7 +10872,7 @@ class NPCoreChatDialog(QDialog):
                     "\nТы" + (" (голос)" if is_voice else "") + ": " + text
                     + "\nНиколас: " + focus_result)
                 self.edit.clear()
-                if focus_result.startswith("Переключился на «"):
+                if focus_result.startswith("Переключился на «") and not self._wake_visible_session:
                     QTimer.singleShot(0, self.hide)
                 else:
                     self._resume_voice()
@@ -10938,7 +10939,7 @@ class NPCoreChatDialog(QDialog):
             return True
         finally:
             self._voice_action = False
-            if completed and (action in ("terminal", "focus_terminal")
+            if completed and not self._wake_visible_session and (action in ("terminal", "focus_terminal")
                               or (is_voice and action in ("calculator", "notepad", "explorer", "taskmgr"))):
                 #НП: Терминал не перекрывается диалогом, голосовое прослушивание имени возобновится.
                 QTimer.singleShot(0, self.hide)
@@ -12594,6 +12595,9 @@ class NicholasApp(QObject):
                 pet.start("wake_ack", 2.4)
             pet.release_wake_ack()
         self._wake_gesture_early = False
+        self.open_npcore_chat()
+        self._npcore_chat._wake_visible_session = True
+        self._npcore_chat.status.setText("🎙 Николас услышал обращение. Обрабатываю команду…")
         command = remaining_nicholas_command(phrase)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
@@ -12683,12 +12687,10 @@ class NicholasApp(QObject):
             return
         if not self.rem.connected:
             dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
-            dlg.hide()
             self.wake.resume()
             return
         if not wav:
             dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
-            dlg.hide()
             self.wake.resume()
             return
         dlg._voice_request = True
@@ -13568,7 +13570,7 @@ class NicholasApp(QObject):
         dialog.status.setText(message)
         dialog.transcript.appendPlainText("\nНиколас: " + message)
         dialog.edit.clear()
-        if is_voice and not focus_only and message.startswith("Запустил"):
+        if is_voice and not focus_only and message.startswith("Запустил") and not getattr(dialog, "_wake_visible_session", False):
             hide = getattr(dialog, "hide", None)
             if callable(hide):
                 QTimer.singleShot(0, hide)
