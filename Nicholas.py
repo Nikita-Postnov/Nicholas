@@ -8891,6 +8891,9 @@ class NicholasWakeListener(QObject):
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
         self.last_recognized_phrase = ""
+        self.last_audio_capture_ms = None
+        self.last_vosk_finalize_ms = None
+        self.last_window_action_ms = None
         self.observed.connect(self._on_observed)
         self.installed.connect(self._installed)
         self.healthy.connect(self._reset_failures)
@@ -8980,22 +8983,30 @@ class NicholasWakeListener(QObject):
                         self.acknowledged.emit()
                     return early_ack
 
+                capture_started = time.perf_counter()
                 try:
                     wav = _nicholas_record_microphone(
                         stop, self.app.state.get("mic_sensitivity", "normal"),
                         on_chunk=process_audio_chunk
                     )
                 finally:
+                    self.last_audio_capture_ms = round(
+                        (time.perf_counter() - capture_started) * 1000
+                    )
                     if early_ack:
                         self.recording_finished.emit()
                 if stop.is_set():
                     break
                 if not wav or recognizer is None:
                     continue
+                finalize_started = time.perf_counter()
                 final = json.loads(recognizer.FinalResult())
                 segments.append(str(final.get("text") or ""))
                 words.extend(final.get("result") or [])
                 phrase = " ".join(segment for segment in segments if segment).strip()
+                self.last_vosk_finalize_ms = round(
+                    (time.perf_counter() - finalize_started) * 1000
+                )
                 self.last_recognized_phrase = phrase[:180] if phrase else "(речь не распознана)"
                 heard_name = verified_nicholas_wake(phrase, words)
                 self.observed.emit(heard_name)
@@ -11298,6 +11309,15 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
         ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
+        ("Длительность захвата и потокового распознавания",
+         str(app.wake.last_audio_capture_ms) + " мс"
+         if getattr(app.wake, "last_audio_capture_ms", None) is not None else "Нет данных"),
+        ("Завершение распознавания Vosk",
+         str(app.wake.last_vosk_finalize_ms) + " мс"
+         if getattr(app.wake, "last_vosk_finalize_ms", None) is not None else "Нет данных"),
+        ("Выполнение команды закрытия окна",
+         str(app.wake.last_window_action_ms) + " мс"
+         if getattr(app.wake, "last_window_action_ms", None) is not None else "Нет данных"),
         ("Последнее распознавание", dt.datetime.fromtimestamp(app.wake.last_wake_at).strftime("%H:%M:%S") if getattr(app.wake, "last_wake_at", 0) else "Нет"),
         ("Горячая клавиша", key),
         ("Обновление Nicholas", update_status),
@@ -12285,8 +12305,12 @@ class NicholasApp(QObject):
                 self.wake.resume()
             return
         if command:
+            close_started = time.perf_counter()
             close_result = close_visible_window_command(command, entries)
             if close_result is not None:
+                self.wake.last_window_action_ms = round(
+                    (time.perf_counter() - close_started) * 1000
+                )
                 if pet is not None:
                     pet.say("status", force=True, report=close_result)
                 self.wake.resume()
