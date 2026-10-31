@@ -17,7 +17,7 @@ class ContinuousWakeIntegrationTests(unittest.TestCase):
     def test_each_command_requires_explicit_name(self):
         listen = next(node for node in WAKE.body if isinstance(node, ast.FunctionDef) and node.name == "_listen")
         source = ast.unparse(listen)
-        self.assertIn("heard_name = verified_nicholas_wake(phrase, words)", source)
+        self.assertIn("heard_name = verified_nicholas_wake(phrase, words, min_confidence=final_minimum)", source)
         self.assertIn("if not heard_name:", source)
         self.assertLess(source.index("if not heard_name:"), source.index("self.detected.emit(command_audio, phrase)"))
 
