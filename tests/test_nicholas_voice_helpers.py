@@ -35,7 +35,8 @@ class NicholasVoiceHelperTests(unittest.TestCase):
     def test_wake_word_requires_a_whole_word(self):
         wake = self.helpers["contains_nicholas_wake"]
         self.assertTrue(wake("Николас, открой калькулятор"))
-        self.assertTrue(wake("Привет, НИКОЛАС!"))
+        self.assertFalse(wake("Привет, НИКОЛАС!"))
+        self.assertTrue(wake("Эй, НИКОЛАС!"))
         self.assertFalse(wake("николасов"))
         self.assertFalse(wake("не зови николасика"))
         self.assertFalse(wake(None))
