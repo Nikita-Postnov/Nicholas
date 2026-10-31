@@ -10597,7 +10597,10 @@ class NPCoreChatDialog(QDialog):
             self._voice_auto = False
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Для голосового разговора подключи Николаса к NPCore")
-            self.app.wake.resume()
+            if self._conversation_until:
+                self.end_continuous_session()
+            else:
+                self.app.wake.resume()
             return
         if not IS_WIN:
             self._voice_auto = False
