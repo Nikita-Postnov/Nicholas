@@ -6813,6 +6813,12 @@ class Pet(QWidget):
             if a != "warm_hands" and pose.eyes == "open":
                 pose.eyes = "wide"
         self._lap_attach(pose)
+        if (self._hover_paused and not self.dragging and not self.airborne
+                and a in ('idle', 'whistle', 'walk', 'chase', 'lean_go')):
+            pose.side = False
+            pose.walk = None
+            pose.run = False
+            pose.look = (0.0, -0.1)
         pose = self._turn_view(pose, now)
         self._apply_inertia(pose, now)
         if self.look_cfg.get("rain") and self.activity == "umbrella" and not pose.side:
