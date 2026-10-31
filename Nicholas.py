@@ -4651,6 +4651,8 @@ class Pet(QWidget):
         self._poof_until = 0.0                        # облачко переодевания
         self._cursor_social_cd = 0.0
         self._hover_paused = False
+        self._ctrl_drag_offset = None
+        self._ctrl_drag_left_down = False
         self._sec = {"t": 0.0, "x": None, "v": 0.0, "a": 0.0, "hx": None, "hv": 0.0, "ha": 0.0,
                      "tie": 0.0, "tie_v": 0.0, "lift": 0.0, "lift_v": 0.0, "flare": 0.0, "flare_v": 0.0,
                      "lap": 0.0, "lap_v": 0.0, "scarf": 0.0, "scarf_v": 0.0}   # инерция вещей
@@ -5587,6 +5589,36 @@ class Pet(QWidget):
         dy = (cur.y() - self.py) / self.s
         return -64 <= dx <= 64 and -195 <= dy <= -20
 
+    def _poll_ctrl_drag(self) -> None:
+        if not IS_WIN:
+            return
+        user32 = ctypes.windll.user32
+        left_down = bool(user32.GetAsyncKeyState(0x01) & 0x8000)
+        ctrl_down = bool(user32.GetAsyncKeyState(0x11) & 0x8000)
+        cur = cursor_pos()
+        if self._ctrl_drag_offset is not None:
+            if left_down and ctrl_down:
+                dx, dy = self._ctrl_drag_offset
+                self.px, self.py = cur.x() + dx, cur.y() + dy
+                self.vx = self.vy = 0.0
+                self.airborne = False
+                self.platform = self.plat_rect = None
+                self.moving = False
+            else:
+                self._ctrl_drag_offset = None
+                self.dragging = False
+                self.airborne = True
+                self.vx = self.vy = 0.0
+                self.start('fall', 1e9)
+        elif left_down and not self._ctrl_drag_left_down and ctrl_down and self._hover_body():
+            self._ctrl_drag_offset = (self.px - cur.x(), self.py - cur.y())
+            self.dragging = True
+            self.airborne = False
+            self.platform = self.plat_rect = None
+            self.vx = self.vy = 0.0
+            self.start('dangle', 1e9)
+        self._ctrl_drag_left_down = left_down
+
     # ── кадры ────────────────────────────────────────────────────────────
     def _frame(self) -> None:
         measuring = self._frame_timings.remaining > 0
@@ -5599,6 +5631,7 @@ class Pet(QWidget):
                 self.bubble_win.hide()
             return
         self.bubble_hover = self.bubble_win.cursor_over_content()
+        self._poll_ctrl_drag()
         self._hover_paused = self._hover_body()
         if (self._hover_paused and not self.airborne and not self.dragging
                 and self.activity in ('walk', 'chase', 'lean_go')):
