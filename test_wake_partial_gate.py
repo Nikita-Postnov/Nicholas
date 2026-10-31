@@ -59,6 +59,25 @@ class PartialWakeGateTests(unittest.TestCase):
             with self.subTest(candidate=candidate):
                 self.assertFalse(ready("николас закрой калькулятор", [wake, candidate]))
 
+    def test_final_name_requires_stricter_acoustic_confirmation(self):
+        detector = self.ns["nicholas_wake_stream_result"]
+        class Recognizer:
+            def __init__(self, phrase, confidence):
+                self.phrase, self.confidence = phrase, confidence
+            def AcceptWaveform(self, pcm):
+                return True
+            def Result(self):
+                return json.dumps({
+                    "text": self.phrase,
+                    "result": [{"word": "николас", "conf": self.confidence,
+                                "start": 0.12, "end": 0.65}],
+                }, ensure_ascii=False)
+        for score in (0.87, 0.91, 0.94):
+            self.assertFalse(detector(Recognizer("николас", score), b"pcm")[1])
+        self.assertTrue(detector(Recognizer("николас", 0.98), b"pcm")[1])
+        self.assertTrue(detector(Recognizer("николас открой калькулятор", 0.92), b"pcm")[1])
+        self.assertFalse(detector(Recognizer("николас открой калькулятор", 0.88), b"pcm")[1])
+
     def test_listener_requires_command_evidence_before_early_hand(self):
         owner = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
                      and n.name == "NicholasWakeListener")
