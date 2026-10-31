@@ -59,6 +59,21 @@ class PartialWakeGateTests(unittest.TestCase):
             with self.subTest(candidate=candidate):
                 self.assertFalse(ready("николас закрой калькулятор", [wake, candidate]))
 
+    def test_command_word_must_follow_wake_in_same_utterance(self):
+        ready = self.ns["nicholas_partial_command_ready"]
+        wake = {"word": "николас", "conf": 0.98, "start": 0.1, "end": 0.62}
+        command = {"word": "закрой", "conf": 0.96, "start": 0.7, "end": 1.05}
+        self.assertTrue(ready("николас закрой", [wake, command]))
+        for incorrect in (
+            dict(command, start=0.60),
+            dict(command, start=2.5, end=2.8),
+            dict(wake, end=None),
+            dict(wake, end=float("nan")),
+        ):
+            with self.subTest(incorrect=incorrect):
+                words = [wake, incorrect] if incorrect.get("word") == "закрой" else [incorrect, command]
+                self.assertFalse(ready("николас закрой", words))
+
     def test_final_name_requires_stricter_acoustic_confirmation(self):
         detector = self.ns["nicholas_wake_stream_result"]
         class Recognizer:
