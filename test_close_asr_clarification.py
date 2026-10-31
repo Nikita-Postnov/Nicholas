@@ -9,8 +9,8 @@ SOURCE = ast.unparse(METHOD)
 
 class CloseAsrCorrectionTests(unittest.TestCase):
     def test_correction_is_scoped_to_pending_close(self):
-        self.assertLess(SOURCE.index("if not deadline"), SOURCE.index('"кикулятор"'))
-        self.assertIn('"кикулятор": "калькулятор"', SOURCE)
+        self.assertLess(SOURCE.index("if not deadline"), SOURCE.index("'кикулятор'"))
+        self.assertIn("'кикулятор': 'калькулятор'", SOURCE)
         self.assertIn("corrected in WINDOW_NAME_ALIASES", SOURCE)
 
     def test_unknown_target_is_clarified_not_sent_to_chat(self):
