@@ -130,6 +130,16 @@ class StrictWakeGatingTests(unittest.TestCase):
         self.assertNotIn("self._start_voice", show)
         self.assertNotIn("singleShot", show)
 
+    def test_idle_chat_keeps_passive_wake_detection(self):
+        show = get_method_source("NPCoreChatDialog", "showEvent")
+        refresh = get_method_source("NicholasWakeListener", "refresh")
+        start_voice = get_method_source("NPCoreChatDialog", "_start_voice")
+        captured = get_method_source("NPCoreChatDialog", "_voice_captured")
+        self.assertNotIn("self.app.wake.pause()", show)
+        self.assertIn("chat._voice_auto or chat._voice_running", refresh)
+        self.assertIn("self.app.wake.pause()", start_voice)
+        self.assertIn("self.app.wake.resume()", captured)
+
     def test_only_explicit_wake_arms_chat_for_voice(self):
         arm = get_method_source("NPCoreChatDialog", "activate_voice_after_wake")
         wake = get_method_source("NicholasApp", "_on_wake_detected")
