@@ -31,7 +31,7 @@ class TestNewspaperLegibility(unittest.TestCase):
         self.assertLess(CODE.index("p.drawText(header"), CODE.index("for col_x in"))
 
     def test_decorative_lines_clear_the_masthead_without_resizing_character(self):
-        self.assertIn("QRectF(-28, -121 + off, 56, 40)", CODE)
+        self.assertIn("QRectF(-28, -98 + off, 56, 40)", CODE)
         self.assertIn("r.top() + 16 + k * 4.6", CODE)
         self.assertIn("range(5)", CODE)
 
