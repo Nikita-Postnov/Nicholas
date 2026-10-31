@@ -26,9 +26,8 @@ class WakeFallbackTests(unittest.TestCase):
                     ast.unparse(node.value) for node in branch
                     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                 ]
-                self.assertIn("dlg.hide()", calls)
+                self.assertNotIn("dlg.hide()", calls)
                 self.assertIn("self.wake.resume()", calls)
-                self.assertLess(calls.index("dlg.hide()"), calls.index("self.wake.resume()"))
 
 
 if __name__ == "__main__":
