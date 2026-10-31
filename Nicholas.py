@@ -667,6 +667,30 @@ def _pid_ctime(pid: int) -> int:
         k32().CloseHandle(h)
 
 
+def launcher_in_ancestry(table: dict, start_pid: int, ctime_of, choice_pid: int = 0,
+                         start_ctime: int = 0) -> tuple[int, int] | None:
+    """Ищет Choice среди предков процесса.
+
+    table: pid → (pid родителя, имя exe). Choice узнаётся по PID из переменной
+    CHOICE_PID (её передаёт Choice.pyw, запущенный через python/pythonw) или по
+    имени Choice.exe (старая сборка). Предок должен быть создан раньше потомка —
+    иначе это чужой процесс, получивший освободившийся PID.
+    """
+    pid, child_ct, seen = start_pid, start_ctime, set()
+    for _ in range(12):
+        ppid = table.get(pid, (0, ""))[0]
+        if not ppid or ppid in seen or ppid not in table:
+            return None
+        seen.add(ppid)
+        pct = ctime_of(ppid)
+        if not pct or (child_ct and pct > child_ct):
+            return None
+        if (choice_pid and ppid == choice_pid) or table[ppid][1].lower() == "choice.exe":
+            return ppid, pct
+        pid, child_ct = ppid, pct
+    return None
+
+
 def find_launcher_ancestor() -> tuple[int, int] | None:
     """Choice среди предков текущего процесса → (pid, время создания)."""
     if not IS_WIN:
@@ -686,18 +710,12 @@ def find_launcher_ancestor() -> tuple[int, int] | None:
                 ok = k.Process32NextW(snap, ctypes.byref(e))
         finally:
             k.CloseHandle(snap)
-        pid, child_ct, seen = os.getpid(), _pid_ctime(os.getpid()), set()
-        for _ in range(12):
-            ppid = table.get(pid, (0, ""))[0]
-            if not ppid or ppid in seen or ppid not in table:
-                return None
-            seen.add(ppid)
-            pct = _pid_ctime(ppid)
-            if not pct or (child_ct and pct > child_ct):
-                return None
-            if table[ppid][1].lower() == "choice.exe":
-                return ppid, pct
-            pid, child_ct = ppid, pct
+        try:
+            choice_pid = int(os.environ.get("CHOICE_PID") or 0)
+        except ValueError:
+            choice_pid = 0
+        return launcher_in_ancestry(table, os.getpid(), _pid_ctime, choice_pid,
+                                    _pid_ctime(os.getpid()))
     except Exception:
         log.exception("поиск Choice")
     return None
