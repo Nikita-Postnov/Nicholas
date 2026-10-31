@@ -10642,7 +10642,8 @@ class NPCoreChatDialog(QDialog):
         normalized = " ".join(text.casefold().replace("ё", "е").split())
         return bool(re.search(
             r"^(?:субтитры\s+(?:сделал|сделала|подготовил|подготовила)|"
-            r"субтитры\s+от|перевод\s+и\s+субтитры)\b",
+            r"субтитры\s+от|перевод\s+и\s+субтитры|"
+            r"продолжение\s+следует)\b",
             normalized,
         ))
 
@@ -10661,7 +10662,7 @@ class NPCoreChatDialog(QDialog):
             return
         if self._is_voice_transcription_artifact(text):
             self._voice_auto = False
-            self.status.setText("Whisper распознал постороннюю фразу о субтитрах. Команда не отправлена. Повтори запрос.")
+            self.status.setText("Распознана посторонняя фраза. Команда не отправлена.")
             return
         self.edit.setPlainText(text)
         if getattr(self, "_conversation_heard", lambda _: False)(text):
