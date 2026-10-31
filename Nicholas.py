@@ -9546,6 +9546,21 @@ def is_npcore_task_followup(text: str, focus) -> bool:
     ))
 
 
+def parse_browser_open_intent(text: str) -> bool:
+    if not isinstance(text, str) or not 0 < len(text) <= 150:
+        return False
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
+    phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
+    phrase = " ".join(phrase.split())
+    return bool(re.fullmatch(
+        r"(?:открой|открыть|откроем|запусти|запустить|включи)\s+"
+        r"(?:мой\s+)?(?:браузер|google chrome|гугл хром|кукол хром|хром)",
+        phrase,
+    ))
+
+
 def looks_like_windows_intent(text: str) -> bool:
     """Предфильтр возможного локального действия, без воздействия на обычный чат."""
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
@@ -10827,6 +10842,16 @@ class NPCoreChatDialog(QDialog):
                     QTimer.singleShot(0, self.hide)
                 else:
                     self._resume_voice()
+                return True
+            if parse_browser_open_intent(text):
+                import webbrowser
+                launched = webbrowser.open("about:blank")
+                message = ("Открыл браузер по умолчанию." if launched else
+                           "Не удалось открыть браузер по умолчанию.")
+                self.status.setText(message)
+                self.transcript.appendPlainText("\nТы: " + text + "\nНиколас: " + message)
+                self.edit.clear()
+                self._resume_voice()
                 return True
             if program_phrase_needs_configuration(text, self.app.state.get("allowed_programs", [])):
                 self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
