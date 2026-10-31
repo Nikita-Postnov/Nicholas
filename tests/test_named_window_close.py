@@ -15,7 +15,7 @@ def isolated_close():
     syntax = ast.parse(SOURCE.read_text(encoding="utf-8-sig"), filename=str(SOURCE))
     names = {
         "WINDOW_NAME_ALIASES", "WINDOW_CLOSE_NAME_FORMS",
-        "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES",
+        "WINDOW_LOCALIZED_TITLES", "WINDOW_PACKAGED_CLASSES", "WINDOW_BROWSER_IMAGES",
     }
     methods = {
         "requested_window_close_target",
@@ -128,6 +128,14 @@ class CloseWindowCommandTests(unittest.TestCase):
         result = self.close("Закрой калькулятор")
         self.assertIn("Calculator", result)
         self.user32.PostMessageW.assert_called_once_with(74, 0x0010, 0, 0)
+
+    def test_localized_calculator_window_with_unknown_executable(self):
+        self.env["available_windows_targets"].return_value = [
+            (91, "calculatorhost.exe", "Calculator", r"C:\\Apps\\calculatorhost.exe", "CustomWinUI"),
+        ]
+        result = self.close("Закрой калькулятор")
+        self.assertIn("Calculator", result)
+        self.user32.PostMessageW.assert_called_once_with(91, 0x0010, 0, 0)
 
     def test_calculator_modern_app_process(self):
         self.env["available_windows_targets"].return_value = [
