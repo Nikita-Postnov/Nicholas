@@ -95,7 +95,7 @@ class FastVoiceEndpointTests(unittest.TestCase):
         source = ast.unparse(method)
         self.assertIn("if not early_ack:", source)
         self.assertIn("return nicholas_quick_local_phrase(phrase_now)", source)
-        self.assertIn("verified_nicholas_wake(phrase, words)", source)
+        self.assertIn("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)", source)
 
     def test_diagnostics_include_voice_stage_timings(self):
         diagnostic = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
