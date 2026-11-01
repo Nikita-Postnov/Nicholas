@@ -9098,7 +9098,7 @@ class NicholasWakeListener(QObject):
 
     def resume(self):
         self.paused = False
-        QTimer.singleShot(150, self.refresh)
+        QTimer.singleShot(50, self.refresh)
 
     def refresh(self):
         chat = self.app._npcore_chat
@@ -9115,7 +9115,7 @@ class NicholasWakeListener(QObject):
         if microphone_worker is not None and microphone_worker.is_alive():
             self.stop()
             self.set_status("Ожидаю освобождения микрофона")
-            QTimer.singleShot(250, self.refresh)
+            QTimer.singleShot(100, self.refresh)
             return
         if self.failed or self.installing or time.monotonic() < self._retry_at:
             return
@@ -9123,7 +9123,7 @@ class NicholasWakeListener(QObject):
             self.set_status("Нужна локальная модель")
             return
         if self.worker is not None and self.worker.is_alive():
-            QTimer.singleShot(250, self.refresh)
+            QTimer.singleShot(100, self.refresh)
             return
         self.stop_event = threading.Event()
         stop = self.stop_event
