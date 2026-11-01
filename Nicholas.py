@@ -10113,7 +10113,55 @@ def requested_named_window_action(text: str):
     return None
 
 
-def execute_named_window_action(action: str, target: str, allowed_programs=()):
+def verify_window_close_async(hwnd: int, title: str, on_verified) -> None:
+    """Проверяет реальное закрытие окна без остановки Qt и без принудительного завершения."""
+    if not callable(on_verified) or not IS_WIN:
+        return
+    label = str(title)[:80]
+    user32 = ctypes.windll.user32
+
+    def report(message: str) -> None:
+        try:
+            on_verified(message)
+        except RuntimeError:
+            pass
+
+    def still_open() -> bool:
+        user32.IsWindow.argtypes = [ctypes.c_void_p]
+        user32.IsWindow.restype = ctypes.c_bool
+        return bool(user32.IsWindow(hwnd))
+
+    def finish() -> None:
+        try:
+            if still_open():
+                report("Не удалось закрыть «" + label + "»: окно всё ещё открыто.")
+            else:
+                report("Закрыл «" + label + "».")
+        except (OSError, ValueError, AttributeError) as exc:
+            report("Не удалось проверить закрытие «" + label + "»: " + str(exc)[:100])
+
+    def first_check() -> None:
+        try:
+            if not still_open():
+                report("Закрыл «" + label + "».")
+                return
+            if label.casefold() in ("calculator", "калькулятор"):
+                #НП: WinUI Calculator иногда не реагирует на WM_CLOSE; SC_CLOSE — штатный запрос закрытия.
+                user32.PostMessageW.argtypes = [
+                    ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
+                ]
+                user32.PostMessageW.restype = ctypes.c_bool
+                if user32.PostMessageW(hwnd, 0x0112, 0xF060, 0):
+                    QTimer.singleShot(650, finish)
+                    return
+            finish()
+        except (OSError, ValueError, AttributeError) as exc:
+            report("Не удалось проверить закрытие «" + label + "»: " + str(exc)[:100])
+
+    QTimer.singleShot(650, first_check)
+
+
+def execute_named_window_action(action: str, target: str, allowed_programs=(), on_verified=None):
     if action not in NAMED_WINDOW_ACTIONS or not isinstance(target, str):
         return None
     name = " ".join(target.casefold().replace("ё", "е").split())
@@ -10150,8 +10198,15 @@ def execute_named_window_action(action: str, target: str, allowed_programs=()):
         else:
             user32 = ctypes.windll.user32
             if action == "window_close":
+                if hasattr(ctypes, "c_void_p"):
+                    user32.PostMessageW.argtypes = [
+                        ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
+                    ]
+                    user32.PostMessageW.restype = ctypes.c_bool
                 if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
                     return "Windows отказала в закрытии окна"
+                if callable(on_verified):
+                    verify_window_close_async(hwnd, title, on_verified)
             else:
                 user32.ShowWindowAsync(hwnd, {
                     "window_minimize": 6, "window_maximize": 3,
@@ -10168,7 +10223,7 @@ def execute_named_window_action(action: str, target: str, allowed_programs=()):
     return f"{verb} «{title[:80]}»."
 
 
-def close_visible_window_command(text: str, allowed_programs=()):
+def close_visible_window_command(text: str, allowed_programs=(), on_verified=None):
     """Отправляет WM_CLOSE одному найденному окну; процессы не завершаются принудительно."""
     target = requested_window_close_target(text)
     if target is None:
@@ -10192,6 +10247,8 @@ def close_visible_window_command(text: str, allowed_programs=()):
         user32.PostMessageW.restype = ctypes.c_bool
         if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
             return "Windows не разрешила закрыть окно «" + title[:80] + "»"
+        if callable(on_verified):
+            verify_window_close_async(hwnd, title, on_verified)
     except (OSError, ValueError) as exc:
         return "Не удалось отправить запрос закрытия: " + str(exc)[:140]
     return "Отправил запрос на закрытие «" + title[:80] + "»."
