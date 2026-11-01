@@ -59,13 +59,17 @@ class NicholasVoiceHelperTests(unittest.TestCase):
 
     def test_sensitivity_order_and_bounds(self):
         threshold = self.helpers["nicholas_voice_threshold"]
-        self.assertLess(threshold(300.0, "high"), threshold(300.0, "normal"))
-        self.assertLess(threshold(300.0, "normal"), threshold(300.0, "low"))
+        self.assertLess(threshold(100.0, "maximum"), threshold(100.0, "high"))
+        self.assertLess(threshold(100.0, "high"), threshold(100.0, "normal"))
+        self.assertLess(threshold(100.0, "normal"), threshold(100.0, "low"))
+        minimums = {"maximum": 45.0, "high": 75.0, "normal": 115.0, "low": 300.0}
         for noise in (0.0, 100.0, 500.0, 10000.0):
-            for sensitivity in ("high", "normal", "low", "invalid"):
+            for sensitivity in (*minimums, "invalid"):
                 with self.subTest(noise=noise, sensitivity=sensitivity):
-                    self.assertGreaterEqual(threshold(noise, sensitivity), 300.0)
+                    lower = minimums.get(sensitivity, minimums["normal"])
+                    self.assertGreaterEqual(threshold(noise, sensitivity), lower)
                     self.assertLessEqual(threshold(noise, sensitivity), 2000.0)
+        self.assertEqual(threshold(100.0, "invalid"), threshold(100.0, "normal"))
 
 
 if __name__ == "__main__":
