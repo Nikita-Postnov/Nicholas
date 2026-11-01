@@ -146,7 +146,7 @@ class AllowedApplicationTests(unittest.TestCase):
         self.assertIn("D:\\Tools\\VSCode\\Code.exe", confirmation.call_args.args[2])
 
     def test_pyw_added_only_as_explicit_approved_program(self):
-        entry = {"name": "Choice", "path": r"D:\\CODE\\Launcher\\Choice.pyw",
+        entry = {"name": "Choice", "path": r"D:\CODE\Launcher\Choice.pyw",
                  "aliases": ["чойс", "выбор программ"]}
         self.assertEqual(self.ns["normalize_allowed_programs"]([entry]), [entry])
         self.assertEqual(
@@ -157,7 +157,7 @@ class AllowedApplicationTests(unittest.TestCase):
     def test_portable_pythonw_launch_without_shell_or_file_associations(self):
         with tempfile.TemporaryDirectory() as temp:
             runtime = Path(temp)
-            script = Path(r"D:\\CODE\\Launcher\\Choice.pyw")
+            script = Path(r"D:\CODE\Launcher\Choice.pyw")
             helper = self.ns["approved_program_launch_argv"]
             with self.assertRaisesRegex(OSError, "Runtime"):
                 helper(script, runtime)
