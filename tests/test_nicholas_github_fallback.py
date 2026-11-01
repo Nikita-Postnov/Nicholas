@@ -105,8 +105,22 @@ class GitHubFallbackTests(unittest.TestCase):
             emit=lambda *args: emissions.append(args)))
         ns["_github_update_worker"](obj)
         self.assertEqual(emissions, [(b"new code", "")])
+        self.assertEqual(obj._nicholas_update_source, "GitHub (прямое подключение, main)")
         ns["fetch_nicholas_update_via_github"].assert_called_once_with("from-windows")
         ns["save_nicholas_github_token"].assert_not_called()
+
+    def test_worker_identifies_npcore_release_source(self):
+        emissions = []
+        ns = {
+            "fetch_nicholas_update_via_npcore": Mock(return_value=b"new code"),
+        }
+        exec(compile(ast.Module(body=[APP_FUNCS["_github_update_worker"]],
+                                type_ignores=[]), "<worker>", "exec"), ns)
+        obj = SimpleNamespace(github_update_checked=SimpleNamespace(
+            emit=lambda *args: emissions.append(args)))
+        ns["_github_update_worker"](obj)
+        self.assertEqual(emissions, [(b"new code", "")])
+        self.assertEqual(obj._nicholas_update_source, "NPCore → GitHub (main)")
 
     def test_worker_prompts_on_missing_token(self):
         emissions = []
