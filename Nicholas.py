@@ -12159,7 +12159,7 @@ class NicholasDiagnosticsDialog(QDialog):
         self._start_probe("Проверка микрофона", probe)
 
 
-#НП: Только явно разрешённые пользователем локальные EXE, без командной строки и сетевых путей.
+#НП: Только явно разрешённые локальные EXE и PYW, без сетевых путей и произвольных аргументов.
 def normalize_allowed_programs(entries) -> list[dict[str, str]]:
     if not isinstance(entries, list):
         return []
@@ -12183,7 +12183,7 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
             continue
         #НП: UNC, относительные пути, device paths и аргументы запуска запрещены.
         if (not 5 <= len(path) <= 320 or path.startswith(("\\\\", "//")) or
-                not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.exe", path, re.IGNORECASE) or
+                not re.fullmatch(r"[A-Za-z]:\\[^\"*?<>|:\r\n\x00]+\.(?:exe|pyw)", path, re.IGNORECASE) or
                 any(part in ("", ".", "..") for part in path[3:].split("\\")) or
                 not ntpath.isabs(path) or
                 ntpath.basename(path).casefold() in dangerous):
@@ -12206,6 +12206,16 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
                 program["aliases"] = aliases
         result.append(program)
     return result
+
+
+def approved_program_launch_argv(path: Path, runtime_dir: Path) -> list[str]:
+    """Для PYW используется только переносимый pythonw.exe из Launcher/Runtime."""
+    if ntpath.splitext(str(path))[1].casefold() == ".pyw":
+        pythonw = runtime_dir / "pythonw.exe"
+        if not pythonw.is_file() or pythonw.is_symlink():
+            raise OSError("Не найден переносимый Runtime\\pythonw.exe для запуска PYW")
+        return [str(pythonw), str(path)]
+    return [str(path)]
 
 
 #НП: Отделяем запросы на приложения от обычных вопросов NPCore.
@@ -12357,7 +12367,7 @@ class NicholasAllowedProgramsDialog(QDialog):
         self.items = QListWidget()
         layout.addWidget(self.items)
         buttons = QHBoxLayout()
-        add = QPushButton("Добавить EXE…")
+        add = QPushButton("Добавить EXE / PYW…")
         add.clicked.connect(self.add_program)
         buttons.addWidget(add)
         aliases_button = QPushButton("Синонимы названия…")
@@ -12389,8 +12399,8 @@ class NicholasAllowedProgramsDialog(QDialog):
         if len(entries) >= 20:
             russian_warning(self, "Разрешённые программы", "Не более 20 программ.")
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Выбери исполняемый файл программы",
-                                               str(Path.home()), "Программы Windows (*.exe)")
+        path, _ = QFileDialog.getOpenFileName(self, "Выбери программу или Python-скрипт",
+                                               str(Path.home()), "Программы и скрипты (*.exe *.pyw);;Программы Windows (*.exe);;Python без консоли (*.pyw)")
         if not path:
             return
         path = ntpath.normpath(path)
@@ -12986,7 +12996,8 @@ class NicholasApp(QObject):
                 else:
                     if not IS_WIN or not path.is_file() or path.is_symlink():
                         raise OSError("Программа отсутствует либо путь больше не разрешён")
-                    subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                    subprocess.Popen(approved_program_launch_argv(path, RUNTIME_DIR),
+                                     shell=False, cwd=str(path.parent),
                                      close_fds=True, creationflags=CREATE_NO_WINDOW)
                     self._focus_after_launch(program)
                     message = f'Запустил «{program["name"]}».'
@@ -13989,7 +14000,8 @@ class NicholasApp(QObject):
             try:
                 if not IS_WIN or not path.is_file() or path.is_symlink():
                     raise OSError("Программа отсутствует либо путь больше не разрешён")
-                subprocess.Popen([str(path)], shell=False, cwd=str(path.parent),
+                subprocess.Popen(approved_program_launch_argv(path, RUNTIME_DIR),
+                                 shell=False, cwd=str(path.parent),
                                  close_fds=True, creationflags=CREATE_NO_WINDOW)
                 focus = getattr(self, "_focus_after_launch", None)
                 if callable(focus):
