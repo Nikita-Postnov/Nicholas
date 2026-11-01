@@ -1,7 +1,8 @@
-"""Approved Windows applications can run only from a local user-selected EXE."""
+"""Approved Windows applications support local EXE and explicitly selected PYW."""
 import ast
 import ntpath
 from pathlib import Path
+import tempfile
 import re
 from types import SimpleNamespace
 import unittest
@@ -17,8 +18,10 @@ ALLOWED_UI = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
 
 
 def exec_functions():
-    ns = {"ntpath": ntpath, "re": re}
-    funcs = [FUNCS[name] for name in ("normalize_allowed_programs", "allowed_program_for_phrase")]
+    ns = {"ntpath": ntpath, "re": re, "Path": Path}
+    funcs = [FUNCS[name] for name in (
+        "normalize_allowed_programs", "allowed_program_for_phrase",
+        "approved_program_launch_argv")]
     exec(compile(ast.fix_missing_locations(ast.Module(body=funcs, type_ignores=[])),
                  "<allowed-apps>", "exec"), ns)
     return ns
@@ -85,6 +88,12 @@ class AllowedApplicationTests(unittest.TestCase):
             {"name": "Shell", "path": "C:\\Windows\\System32\\cmd.exe /c del"},
             {"name": "Shell direct", "path": "C:\\Windows\\System32\\cmd.exe"},
             {"name": "Bad alias !", "path": "C:\\Tools\\legit.exe"},
+            {"name": "Script PY", "path": "C:\\Tools\\script.py"},
+            {"name": "Batch", "path": "C:\\Tools\\start.bat"},
+            {"name": "PowerShell script", "path": "C:\\Tools\\run.ps1"},
+            {"name": "UNC script", "path": "\\\\server\\share\\app.pyw"},
+            {"name": "Relative PYW", "path": "relative\\app.pyw"},
+            {"name": "PYW with args", "path": "C:\\Tools\\app.pyw --privileged"},
         ]
         self.assertEqual(normalize(invalid), [])
         self.assertEqual(len(normalize(self.apps + [{"name": "1с", "path": "D:\\evil.exe"}])), 2)
@@ -95,6 +104,7 @@ class AllowedApplicationTests(unittest.TestCase):
         ns = dict(self.ns)
         ns.update({
             "Path": FakeExePath,
+            "RUNTIME_DIR": Path("C:/Launcher/Runtime"),
             "subprocess": SimpleNamespace(Popen=launches),
             "IS_WIN": True, "CREATE_NO_WINDOW": 0x08000000,
             "russian_question": Mock(return_value=Messages.StandardButton.No),
@@ -117,6 +127,7 @@ class AllowedApplicationTests(unittest.TestCase):
         ns = dict(self.ns)
         ns.update({
             "Path": FakeExePath,
+            "RUNTIME_DIR": Path("C:/Launcher/Runtime"),
             "subprocess": SimpleNamespace(Popen=launches),
             "IS_WIN": True, "CREATE_NO_WINDOW": 0x08000000,
             "russian_question": confirmation,
@@ -134,6 +145,30 @@ class AllowedApplicationTests(unittest.TestCase):
                                          creationflags=0x08000000)
         self.assertIn("D:\\Tools\\VSCode\\Code.exe", confirmation.call_args.args[2])
 
+    def test_pyw_added_only_as_explicit_approved_program(self):
+        entry = {"name": "Choice", "path": r"D:\\CODE\\Launcher\\Choice.pyw",
+                 "aliases": ["чойс", "выбор программ"]}
+        self.assertEqual(self.ns["normalize_allowed_programs"]([entry]), [entry])
+        self.assertEqual(
+            self.ns["allowed_program_for_phrase"]("Ник, открой чойс", [entry]), entry
+        )
+        self.assertIsNone(self.ns["allowed_program_for_phrase"]("запусти arbitrary.pyw", [entry]))
+
+    def test_portable_pythonw_launch_without_shell_or_file_associations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            runtime = Path(temp)
+            script = Path(r"D:\\CODE\\Launcher\\Choice.pyw")
+            helper = self.ns["approved_program_launch_argv"]
+            with self.assertRaisesRegex(OSError, "Runtime"):
+                helper(script, runtime)
+            pythonw = runtime / "pythonw.exe"
+            pythonw.write_bytes(b"portable runtime placeholder")
+            self.assertEqual(helper(script, runtime), [str(pythonw), str(script)])
+            self.assertEqual(helper(Path(r"C:\\Apps\\tool.exe"), runtime),
+                             [r"C:\\Apps\\tool.exe"])
+            self.assertEqual(helper(Path(r"C:\\Apps\\tool.EXE"), runtime),
+                             [r"C:\\Apps\\tool.EXE"])
+
     def test_desktop_menu_and_chat_and_wake_handling(self):
         menu = next(n for n in APP.body if isinstance(n, ast.FunctionDef) and n.name == "build_menu")
         self.assertIn("Разрешённые программы…", ast.unparse(menu))
@@ -145,6 +180,12 @@ class AllowedApplicationTests(unittest.TestCase):
         self.assertIn("allowed_program_for_phrase(", ast.unparse(wake))
         dialog_text = ast.unparse(ALLOWED_UI)
         self.assertIn("QFileDialog.getOpenFileName(", dialog_text)
+        self.assertIn("*.pyw", dialog_text)
+        self.assertIn("Добавить EXE / PYW", dialog_text)
+        self.assertIn("approved_program_launch_argv", ast.unparse(
+            next(n for n in APP.body if isinstance(n, ast.FunctionDef)
+                 and n.name == "run_allowed_program_command")))
+        self.assertIn("approved_program_launch_argv", ast.unparse(wake))
         self.assertIn("russian_text_input(", dialog_text)
         self.assertIn("self.app._set('allowed_programs'", dialog_text)
 
