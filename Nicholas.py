@@ -9174,11 +9174,12 @@ class NicholasWakeListener(QObject):
                 segments = []
                 words = []
                 early_ack = False
+                last_heard_phrase = ""
                 evidence = WakeWordEvidence()
                 self._last_wake_command_progress = ""
 
                 def process_audio_chunk(pcm, rate):
-                    nonlocal recognizer, early_ack
+                    nonlocal recognizer, early_ack, last_heard_phrase
                     if recognizer is None:
                         recognizer = KaldiRecognizer(model, rate)
                         recognizer.SetWords(True)
@@ -9192,6 +9193,8 @@ class NicholasWakeListener(QObject):
                     partial = ("" if partial_info is None
                                else str(partial_info.get("partial") or ""))
                     phrase_now = " ".join((*segments, partial)).strip()
+                    new_speech = bool(phrase_now and phrase_now != last_heard_phrase)
+                    last_heard_phrase = phrase_now
                     partial_ready = (
                         result is not None
                         or nicholas_partial_command_ready(
@@ -9214,7 +9217,7 @@ class NicholasWakeListener(QObject):
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
                         self.last_wake_progress_at = time.monotonic()
-                    return True, nicholas_quick_local_phrase(phrase_now)
+                    return new_speech, nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
                 try:
