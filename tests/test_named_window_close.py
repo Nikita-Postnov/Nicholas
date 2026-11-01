@@ -240,40 +240,64 @@ class VerifiedWindowCloseTests(unittest.TestCase):
         self.verify(42, "Calculator", self.messages.append)
         self.open = False
         self.run_next()
-        self.assertEqual(self.messages, ["Закрыл «Calculator»."])
+        self.assertEqual(self.messages, ["Закрыл окно «Calculator»."])
         self.user32.PostMessageW.assert_not_called()
         self.assertFalse(self.jobs)
 
-    def test_winui_calculator_retries_sc_close_and_confirms(self):
-        self.verify(42, "Calculator", self.messages.append)
-        self.run_next()
-        self.user32.PostMessageW.assert_called_once_with(42, 0x0112, 0xF060, 0)
-        self.assertFalse(self.messages)
-        self.open = False
-        self.run_next()
-        self.assertEqual(self.messages, ["Закрыл «Calculator»."])
+    def test_all_application_windows_retry_sc_close_and_confirm(self):
+        for title in ("Calculator", "Блокнот", "Telegram", "VS Code", "Chrome", "1С:Предприятие"):
+            with self.subTest(title=title):
+                self.setUp()
+                self.verify(42, title, self.messages.append)
+                self.run_next()
+                self.user32.PostMessageW.assert_called_once_with(42, 0x0112, 0xF060, 0)
+                self.assertFalse(self.messages)
+                self.open = False
+                self.run_next()
+                self.assertEqual(self.messages, [f"Закрыл окно «{title}»."])
 
-    def test_repeated_close_request_reports_unclosed_window(self):
-        self.verify(42, "Калькулятор", self.messages.append)
-        self.run_next()
-        self.run_next()
-        self.assertEqual(self.user32.PostMessageW.call_count, 1)
-        self.assertIn("всё ещё открыто", self.messages[0])
-        self.assertNotIn("Закрыл «", self.messages[0])
-        self.assertFalse(self.jobs)
-
-    def test_other_application_does_not_get_extra_close_request(self):
+    def test_unclosed_window_reports_failure_after_bounded_checks(self):
         self.verify(42, "Блокнот", self.messages.append)
+        while self.jobs:
+            self.run_next()
+        self.assertEqual(self.user32.PostMessageW.call_count, 1)
+        self.assertEqual(self.user32.IsWindow.call_count, 5)
+        self.assertIn("всё ещё открыто", self.messages[0])
+        self.assertFalse(self.jobs)
+
+    def test_disabled_window_requires_user_confirmation_without_retry(self):
+        self.user32.IsWindowEnabled = Mock(return_value=False)
+        self.verify(42, "Документ Excel", self.messages.append)
         self.run_next()
         self.user32.PostMessageW.assert_not_called()
-        self.assertIn("всё ещё открыто", self.messages[0])
+        self.assertIn("ожидает подтверждения", self.messages[0])
+        self.assertFalse(self.jobs)
 
-    def test_failed_winui_retry_reports_failure(self):
+    def test_modal_popup_requires_user_confirmation_without_retry(self):
+        self.user32.IsWindowEnabled = Mock(return_value=True)
+        self.user32.GetLastActivePopup = Mock(return_value=73)
+        self.user32.IsWindowVisible = Mock(return_value=True)
+        self.verify(42, "Word", self.messages.append)
+        self.run_next()
+        self.user32.PostMessageW.assert_not_called()
+        self.assertIn("несохранённые данные", self.messages[0])
+        self.assertFalse(self.jobs)
+
+    def test_hidden_window_reports_tray_instead_of_closed(self):
+        self.user32.IsWindowVisible = Mock(return_value=False)
+        self.verify(42, "Telegram", self.messages.append)
+        while self.jobs:
+            self.run_next()
+        self.assertIn("продолжать работать в трее", self.messages[0])
+        self.assertNotIn("Закрыл окно", self.messages[0])
+        self.assertEqual(self.user32.PostMessageW.call_count, 1)
+
+    def test_failed_second_close_reports_windows_refusal(self):
         self.user32.PostMessageW.return_value = 0
-        self.verify(42, "Calculator", self.messages.append)
+        self.verify(42, "Chrome", self.messages.append)
         self.run_next()
         self.assertEqual(len(self.messages), 1)
-        self.assertIn("всё ещё открыто", self.messages[0])
+        self.assertIn("Windows отказала", self.messages[0])
         self.assertFalse(self.jobs)
 
     def test_no_reporter_does_not_schedule(self):
