@@ -1,5 +1,6 @@
 import ast
 import re
+import types
 import unittest
 from pathlib import Path
 
@@ -57,6 +58,42 @@ class VoiceInfinitiveRoutingTests(unittest.TestCase):
         src = ast.unparse(function_node("voice_result", "NPCoreChatDialog"))
         self.assertLess(src.index("self._handle_pc_command(text, is_voice=True)"),
                         src.index("looks_like_windows_intent(text)"))
+
+    def test_unrecognized_infinite_form_is_handled_locally_without_execution(self):
+        commands = []
+        status_messages = []
+        transcripts = []
+        clears = []
+        resumes = []
+        dialog = types.SimpleNamespace(
+            app=types.SimpleNamespace(
+                state={"allowed_programs": [], "voice_aliases": {}},
+                run_allowed_program_command=lambda *a, **k: commands.append("program") or None,
+            ),
+            status=types.SimpleNamespace(setText=status_messages.append),
+            transcript=types.SimpleNamespace(appendPlainText=transcripts.append),
+            edit=types.SimpleNamespace(clear=lambda: clears.append(True)),
+            _resume_voice=lambda: resumes.append(True),
+        )
+        bindings = dict(ns,
+            parse_windows_pc_command=lambda *a, **k: None,
+            WINDOWS_PC_TITLES={},
+            requested_named_window_action=lambda text: None,
+            close_visible_window_command=lambda *a, **k: None,
+            focus_visible_window_command=lambda *a, **k: None,
+            parse_browser_open_intent=lambda text: False,
+            program_phrase_needs_configuration=lambda *a, **k: False,
+        )
+        node = function_node("_handle_pc_command", "NPCoreChatDialog")
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
+                     "Nicholas.py", "exec"), bindings)
+        handled = bindings["_handle_pc_command"](dialog, "включить регулятор", is_voice=True)
+        self.assertTrue(handled)
+        self.assertIn("регулятор", status_messages[-1])
+        self.assertIn("Никакое действие пока не выполнено", transcripts[-1])
+        self.assertEqual(commands, ["program"])
+        self.assertEqual(clears, [True])
+        self.assertEqual(resumes, [True])
 
     def test_no_unapproved_execution_or_command_substring_matching(self):
         src = ast.unparse(function_node("unresolved_activation_target"))
