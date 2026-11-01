@@ -130,6 +130,16 @@ class WindowsVoiceCommandTests(unittest.TestCase):
             with self.subTest(text=phrase):
                 self.assertIsNone(self.parse(phrase))
 
+    def test_skroy_and_misheard_sokroy_minimize_one_window(self):
+        for text in ("скрой", "Скрой же", "Ник, скрой", "Николас, сокрой",
+                     "Николас, сверни", "сверни же"):
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), "window_minimize")
+        for text in ("скрой задачу №3", "скрой все записи", "скрой и удали",
+                     "не скрой", "как скрыть окно"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.parse(text))
+
     def test_other_power_commands_and_windows_actions(self):
         expected = {
             "Николас, перезагрузи компьютер": "restart",
