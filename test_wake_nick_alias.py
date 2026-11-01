@@ -116,7 +116,7 @@ class NickWakeAliasTests(unittest.TestCase):
         self.assertTrue(classifier(Recognizer("николас открой калькулятор", "николас", 0.92), b"pcm")[1])
 
     def test_audio_after_nick_wake_is_trimmed_correctly(self):
-        raw = b"\\x01\\x00" * 16000 + b"\\x02\\x00" * 16000
+        raw = b"\x01\x00" * 16000 + b"\x02\x00" * 16000
         memory = io.BytesIO()
         with wave.open(memory, "wb") as stream:
             stream.setnchannels(1)
@@ -126,7 +126,7 @@ class NickWakeAliasTests(unittest.TestCase):
         wav = self.api["trim_nicholas_wake_audio"](
             memory.getvalue(), [{"word": "ник", "end": 1.0}])
         with wave.open(io.BytesIO(wav), "rb") as stream:
-            self.assertEqual(stream.readframes(stream.getnframes()), b"\\x02\\x00" * 16000)
+            self.assertEqual(stream.readframes(stream.getnframes()), b"\x02\x00" * 16000)
 
     def test_conversation_handles_nick_alias(self):
         session = VoiceSession()
