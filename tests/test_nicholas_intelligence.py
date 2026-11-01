@@ -166,7 +166,8 @@ class ContextualWindowsTests(unittest.TestCase):
         method = executable(
             DIALOG_METHODS["pc_intent_result"],
             {"WINDOWS_PC_TITLES": {"shutdown": "Выключение"},
-             "looks_like_windows_action_request": ACTION_REQUEST})
+             "looks_like_windows_action_request": ACTION_REQUEST,
+             "unresolved_activation_target": lambda text: "регулятор"})
         dlg = Dialog("Ник, включи регулятор")
         method(dlg, None, ("HTTP", "503 Unavailable"))
         dlg._send_chat.assert_not_called()
