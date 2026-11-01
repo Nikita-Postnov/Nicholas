@@ -10535,6 +10535,7 @@ class NPCoreChatDialog(QDialog):
         self._conversation_generation = 0
         self._tts_resume_after = 0.0
         self.setWindowTitle("Разговор с Николасом · NPCore")
+        self.setWindowIcon(make_icon())
         self.resize(680, 580)
         self.setStyleSheet("QDialog {background:#10161d;color:#e6edf3;} QPlainTextEdit {background:#161b22;color:#e6edf3;border:1px solid #56606e;padding:10px;font-size:14px;} QPushButton {background:#223a33;color:white;border:1px solid #4ade80;border-radius:5px;padding:8px;} QPushButton:disabled {background:#273039;color:#919ba7;border-color:#56606e;}")
         lay = QVBoxLayout(self)
@@ -13934,6 +13935,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     enable_russian_qt_ui(app)
     app.setApplicationName(APP_NAME)
+    app.setWindowIcon(make_icon())
     app.setQuitOnLastWindowClosed(False)
     if activate_existing_instance(launcher):
         return 0
