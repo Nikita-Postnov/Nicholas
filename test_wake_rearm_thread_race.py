@@ -12,8 +12,8 @@ class WakeRearmThreadRaceTests(unittest.TestCase):
         refresh = next(node for node in wake.body if isinstance(node, ast.FunctionDef) and node.name == "refresh")
         text = ast.unparse(refresh)
         self.assertIn("self.worker.is_alive()", text)
-        self.assertIn("QTimer.singleShot(250, self.refresh)", text)
-        self.assertLess(text.index("QTimer.singleShot(250, self.refresh)"), text.index("self.stop_event = threading.Event()"))
+        self.assertIn("QTimer.singleShot(100, self.refresh)", text)
+        self.assertLess(text.index("QTimer.singleShot(100, self.refresh)"), text.index("self.stop_event = threading.Event()"))
 
 
 if __name__ == "__main__":
