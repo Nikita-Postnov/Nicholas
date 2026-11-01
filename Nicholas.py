@@ -12067,9 +12067,9 @@ def unresolved_activation_target(text: str) -> str | None:
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?николас\\b\\s*[,!:;.\\-—]*\\s*", "", phrase)
-    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\\s+", "", phrase)
-    if not re.match(r"^включ(?:и|ить)\\b", phrase):
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
+    if not re.match(r"^включ(?:и|ить)\b", phrase):
         return None
     return requested_program_target(text)
 
