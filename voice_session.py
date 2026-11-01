@@ -66,4 +66,4 @@ class VoiceSession:
         if not isinstance(phrase, str):
             return False
         normalized = " ".join(re.sub(r"[,!?;:.]+", " ", phrase.casefold().replace("ё", "е")).split())
-        return normalized in {"спасибо николас", "николас спасибо", "закончи диалог", "хватит слушать"}
+        return normalized in {"спасибо николас", "николас спасибо", "спасибо ник", "ник спасибо", "закончи диалог", "хватит слушать"}

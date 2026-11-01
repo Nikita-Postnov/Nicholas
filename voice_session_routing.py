@@ -6,7 +6,7 @@ import re
 from voice_session import VoiceSession
 
 
-_WAKE = re.compile(r"(?<!\w)николас(?!\w)", re.IGNORECASE)
+_WAKE = re.compile(r"(?<!\w)(?:николас|ник)(?!\w)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
