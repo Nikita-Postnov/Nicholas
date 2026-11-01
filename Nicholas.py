@@ -9103,6 +9103,13 @@ class NicholasWakeListener(QObject):
             if not self.app.state.get("wake_by_name", True):
                 self.set_status("Выключено")
             return
+        microphone = getattr(chat, "microphone", None) if chat is not None else None
+        microphone_worker = getattr(microphone, "worker", None)
+        if microphone_worker is not None and microphone_worker.is_alive():
+            self.stop()
+            self.set_status("Ожидаю освобождения микрофона")
+            QTimer.singleShot(250, self.refresh)
+            return
         if self.failed or self.installing or time.monotonic() < self._retry_at:
             return
         if not wake_assets_present():
