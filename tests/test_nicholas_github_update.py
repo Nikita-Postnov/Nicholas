@@ -121,6 +121,65 @@ class NicholasUpdaterTests(unittest.TestCase):
         self.assertNotIn("QMessageBox.question(", source)
         self.assertIn("stage_nicholas_update(", source)
 
+    def test_updater_skips_replacement_when_local_and_release_match(self):
+        app = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
+                   and n.name == "NicholasApp")
+        method = next(n for n in app.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "_github_update_finished")
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / "Nicholas.py"
+            content = b"already current"
+            script.write_bytes(content)
+            information = []
+            confirmations = []
+            namespace = {
+                "SCRIPT_PATH": script,
+                "hashlib": hashlib,
+                "russian_information": lambda *args: information.append(args),
+                "ask_russian_confirmation": lambda *args: confirmations.append(args),
+            }
+            exec(compile(ast.Module(body=[method], type_ignores=[]),
+                         "<update-finished>", "exec"), namespace)
+            owner = SimpleNamespace(
+                _github_update_busy=True,
+                _nicholas_update_source="NPCore → GitHub (main)",
+            )
+            namespace["_github_update_finished"](owner, content, "")
+            self.assertFalse(owner._github_update_busy)
+            self.assertFalse(confirmations)
+            self.assertEqual(len(information), 1)
+            self.assertIn("Файлы совпадают", information[0][2])
+            self.assertIn("NPCore", information[0][2])
+
+    def test_updater_displays_source_and_both_hashes_before_replacement(self):
+        app = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
+                   and n.name == "NicholasApp")
+        method = next(n for n in app.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "_github_update_finished")
+        with tempfile.TemporaryDirectory() as temp:
+            script = Path(temp) / "Nicholas.py"
+            script.write_bytes(b"installed file")
+            received = b"different file"
+            confirmations = []
+            namespace = {
+                "SCRIPT_PATH": script,
+                "hashlib": hashlib,
+                "ask_russian_confirmation": lambda *args: confirmations.append(args) or False,
+            }
+            exec(compile(ast.Module(body=[method], type_ignores=[]),
+                         "<update-finished>", "exec"), namespace)
+            owner = SimpleNamespace(
+                _github_update_busy=True,
+                _nicholas_update_source="NPCore → GitHub (main)",
+            )
+            namespace["_github_update_finished"](owner, received, "")
+            self.assertEqual(len(confirmations), 1)
+            message = confirmations[0][2]
+            self.assertIn("NPCore → GitHub", message)
+            self.assertIn(hashlib.sha256(b"installed file").hexdigest()[:12], message)
+            self.assertIn(hashlib.sha256(received).hexdigest()[:12], message)
+            self.assertEqual(script.read_bytes(), b"installed file")
+
     def test_ready_token_is_randomized_and_bounded_to_script_directory(self):
         names = ("update_ready_token", "acknowledge_nicholas_update")
         funcs = [next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == name)
