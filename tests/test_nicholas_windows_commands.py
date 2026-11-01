@@ -237,8 +237,8 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         ns["allowed_program_for_phrase"] = lambda phrase, entries: None
         ns["allowed_program_focus_for_phrase"] = lambda phrase, entries: None
         ns["requested_named_window_action"] = lambda phrase: None
-        ns["execute_named_window_action"] = lambda action, target, entries: None
-        ns["close_visible_window_command"] = lambda phrase, entries: None
+        ns["execute_named_window_action"] = lambda action, target, entries, on_verified=None: None
+        ns["close_visible_window_command"] = lambda phrase, entries, on_verified=None: None
         ns["focus_visible_window_command"] = lambda phrase, entries: None
         for name in ("remaining_nicholas_command",):
             node = FUNCTIONS[name]

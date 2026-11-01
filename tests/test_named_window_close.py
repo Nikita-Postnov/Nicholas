@@ -203,5 +203,89 @@ class CloseWindowCommandTests(unittest.TestCase):
         self.assertNotIn("TerminateProcess", ast.unparse(handle) + ast.unparse(wake))
 
 
+class VerifiedWindowCloseTests(unittest.TestCase):
+    def setUp(self):
+        source = ast.parse(SOURCE.read_text(encoding="utf-8-sig"))
+        node = next(item for item in source.body
+                    if isinstance(item, ast.FunctionDef)
+                    and item.name == "verify_window_close_async")
+        self.jobs = []
+        self.open = True
+        self.messages = []
+        self.user32 = SimpleNamespace(
+            IsWindow=Mock(side_effect=lambda hwnd: self.open),
+            PostMessageW=Mock(return_value=1),
+        )
+        fake_ctypes = SimpleNamespace(
+            windll=SimpleNamespace(user32=self.user32),
+            c_void_p=ctypes.c_void_p, c_bool=ctypes.c_bool,
+            c_uint=ctypes.c_uint, c_size_t=ctypes.c_size_t,
+            c_ssize_t=ctypes.c_ssize_t,
+        )
+        scope = {
+            "IS_WIN": True, "ctypes": fake_ctypes,
+            "QTimer": SimpleNamespace(
+                singleShot=lambda ms, callback: self.jobs.append((ms, callback))),
+        }
+        exec(compile(ast.fix_missing_locations(
+            ast.Module(body=[node], type_ignores=[])), str(SOURCE), "exec"), scope)
+        self.verify = scope["verify_window_close_async"]
+
+    def run_next(self):
+        delay, callback = self.jobs.pop(0)
+        self.assertEqual(delay, 650)
+        callback()
+
+    def test_destroyed_window_confirms_closed_without_retry(self):
+        self.verify(42, "Calculator", self.messages.append)
+        self.open = False
+        self.run_next()
+        self.assertEqual(self.messages, ["Закрыл «Calculator»."])
+        self.user32.PostMessageW.assert_not_called()
+        self.assertFalse(self.jobs)
+
+    def test_winui_calculator_retries_sc_close_and_confirms(self):
+        self.verify(42, "Calculator", self.messages.append)
+        self.run_next()
+        self.user32.PostMessageW.assert_called_once_with(42, 0x0112, 0xF060, 0)
+        self.assertFalse(self.messages)
+        self.open = False
+        self.run_next()
+        self.assertEqual(self.messages, ["Закрыл «Calculator»."])
+
+    def test_repeated_close_request_reports_unclosed_window(self):
+        self.verify(42, "Калькулятор", self.messages.append)
+        self.run_next()
+        self.run_next()
+        self.assertEqual(self.user32.PostMessageW.call_count, 1)
+        self.assertIn("всё ещё открыто", self.messages[0])
+        self.assertNotIn("Закрыл «", self.messages[0])
+        self.assertFalse(self.jobs)
+
+    def test_other_application_does_not_get_extra_close_request(self):
+        self.verify(42, "Блокнот", self.messages.append)
+        self.run_next()
+        self.user32.PostMessageW.assert_not_called()
+        self.assertIn("всё ещё открыто", self.messages[0])
+
+    def test_failed_winui_retry_reports_failure(self):
+        self.user32.PostMessageW.return_value = 0
+        self.verify(42, "Calculator", self.messages.append)
+        self.run_next()
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("всё ещё открыто", self.messages[0])
+        self.assertFalse(self.jobs)
+
+    def test_no_reporter_does_not_schedule(self):
+        self.verify(42, "Calculator", None)
+        self.assertFalse(self.jobs)
+
+    def test_all_local_voice_paths_connect_verification(self):
+        source = SOURCE.read_text(encoding="utf-8-sig")
+        self.assertIn("on_verified=self._report_window_close_result", source)
+        self.assertIn("verify_window_close_async(hwnd, title, on_verified)", source)
+        self.assertNotIn("TerminateProcess(", source)
+
+
 if __name__ == "__main__":
     unittest.main()
