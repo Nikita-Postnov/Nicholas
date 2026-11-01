@@ -8731,11 +8731,17 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                     subsample = values[::16]
                     power = (sum(sample * sample for sample in subsample)
                              / max(1, len(subsample))) ** 0.5
-                    if on_chunk is not None and on_chunk(
-                            nicholas_boost_quiet_pcm(samples, power, sensitivity), rate):
+                    wake_signal = (on_chunk(nicholas_boost_quiet_pcm(
+                        samples, power, sensitivity), rate)
+                        if on_chunk is not None else False)
+                    verified_audio = False
+                    quick_signal = wake_signal
+                    if isinstance(wake_signal, tuple) and len(wake_signal) == 2:
+                        verified_audio, quick_signal = wake_signal
+                    if quick_signal:
                         fast_wake = True
                     threshold = nicholas_voice_threshold(noise_floor, sensitivity)
-                    if power > threshold:
+                    if power > threshold or verified_audio:
                         last_speech = audio_seconds
                         voiced_seconds += len(samples) / (rate * 2)
                     else:
@@ -9208,7 +9214,7 @@ class NicholasWakeListener(QObject):
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
                         self.last_wake_progress_at = time.monotonic()
-                    return nicholas_quick_local_phrase(phrase_now)
+                    return True, nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
                 try:
