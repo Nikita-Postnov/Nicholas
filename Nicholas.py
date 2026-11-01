@@ -9660,6 +9660,25 @@ def parse_browser_open_intent(text: str) -> bool:
     ))
 
 
+def looks_like_windows_action_request(text: str) -> bool:
+    if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
+        return False
+    phrase = " ".join(text.casefold().replace("ё", "е").split())
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:пожалуйста[, ]*|ты можешь\s+|можешь\s+|будь добр\s+|будь добра\s+)", "", phrase)
+    if re.search(r"^(?:как|почему|зачем|что|если|когда|не|можешь ли|умеешь ли)\b", phrase):
+        return False
+    if re.search(r"(?:\b(?:если|завтра|потом|не сейчас|и потом|а затем)\b|[«»\"]|;|&&)", phrase):
+        return False
+    return bool(re.match(
+        r"^(?:включ\w*|выключ\w*|откр\w*|запуст\w*|закр\w*|"
+        r"сверн\w*|разверн\w*|переключ\w*|покаж\w*|вывед\w*|"
+        r"сделай|прибав\w*|убав\w*|увелич\w*|уменьш\w*|"
+        r"перезагруз\w*|перезапуст\w*|заблокир\w*|убери|спрячь)"
+        r"\s+\S+", phrase,
+    ))
+
+
 def looks_like_windows_intent(text: str) -> bool:
     """Предфильтр возможного локального действия, без воздействия на обычный чат."""
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
@@ -10777,7 +10796,7 @@ class NPCoreChatDialog(QDialog):
                 "\nПовтори фразу или исправь текст и нажми «Отправить».")
             self.send.setEnabled(True)
         else:
-            if looks_like_windows_intent(text) and self.app.rem.connected:
+            if (looks_like_windows_intent(text) or looks_like_windows_action_request(text)) and self.app.rem.connected:
                 self._request_pc_intent(text, is_voice=True)
             else:
                 self.submit()
@@ -11072,6 +11091,9 @@ class NPCoreChatDialog(QDialog):
                 return True
             target = unresolved_activation_target(text)
             if target is not None:
+                if getattr(getattr(self.app, "rem", None), "connected", False):
+                    self._request_pc_intent(text, is_voice=is_voice)
+                    return True
                 message = (f"Уточни, что нужно включить: «{target}» — это приложение Windows "
                            "или другая функция? Если приложение, добавь его EXE в "
                            "«Настройки Николаса → Разрешённые программы». "
@@ -11163,7 +11185,7 @@ class NPCoreChatDialog(QDialog):
                 self._voice_running = False
             self._begin_record_delete(delete_intent, text)
             return
-        if looks_like_windows_intent(text):
+        if looks_like_windows_intent(text) or looks_like_windows_action_request(text):
             self._request_pc_intent(text, is_voice=False)
         else:
             self._send_chat(text)
@@ -11237,6 +11259,19 @@ class NPCoreChatDialog(QDialog):
                     "\nТы: " + text + "\nНиколас: " + question +
                     "\nПожалуйста, уточни команду — никакое действие не выполнено.")
                 return
+        if looks_like_windows_action_request(text):
+            self._voice_auto = False
+            target = unresolved_activation_target(text)
+            description = ("«" + target + "»" if target else "указанным объектом")
+            message = ("Не удалось однозначно понять, какое действие выполнить с "
+                       + description + ". Назови конкретную программу или функцию "
+                       "и повтори команду. Ничего не выполнял.")
+            self.status.setText("Команда требует уточнения")
+            self.transcript.appendPlainText(
+                "\nТы" + (" (голос)" if pending["is_voice"] else "") + ": " + text
+                + "\nНиколас: " + message)
+            self._resume_voice()
+            return
         self._send_chat(text)
 
     def _send_chat(self, text):
@@ -11491,8 +11526,11 @@ class NPCoreCompanion(QObject):
                   {"text": text, "history": history, "focus": focus})
 
     def windows_intent(self, text, history):
+        entries = normalize_allowed_programs(self.app.state.get("allowed_programs", []))
+        names = [item["name"] for item in entries[:20]]
         self._run("windows_intent", "POST", "/api/desk/windows/interpret",
-                  {"text": text[:300], "history": history[-6:]})
+                  {"text": text[:300], "history": history[-6:],
+                   "allowed_programs": names})
 
     def voice(self, wav):
         self._run("voice", "POST", "/api/desk/voice",
