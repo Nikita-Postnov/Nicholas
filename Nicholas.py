@@ -8763,7 +8763,7 @@ def contains_nicholas_wake(phrase: str) -> bool:
         return False
     normalized = phrase.casefold().replace("ё", "е").strip()
     return bool(re.match(
-        r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас(?!\w)",
+        r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)(?!\w)",
         normalized,
     ))
 
@@ -8777,7 +8777,7 @@ def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) 
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?;:")
         if index == 0 and word in ("эй", "слушай"):
             continue
-        if word != "николас":
+        if word not in ("николас", "ник"):
             return False
         confidence = entry.get("conf")
         start = entry.get("start")
@@ -8789,7 +8789,8 @@ def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) 
             and math.isfinite(confidence)
             and math.isfinite(start)
             and math.isfinite(end)
-            and min_confidence <= confidence <= 1.0
+            and (max(min_confidence, 0.98 if not remaining_nicholas_command(phrase) else 0.96)
+                 if word == "ник" else min_confidence) <= confidence <= 1.0
             and 0.0 <= start < end
             and 0.14 <= end - start <= 1.8
         )
@@ -8807,7 +8808,7 @@ def nicholas_partial_command_ready(phrase: str, words) -> bool:
         if not isinstance(entry, dict):
             continue
         normalized = str(entry.get("word") or "").casefold().replace("ё", "е")
-        if normalized != "николас":
+        if normalized not in ("николас", "ник"):
             continue
         if index + 1 >= len(words):
             return False
@@ -8827,7 +8828,7 @@ def nicholas_partial_command_ready(phrase: str, words) -> bool:
             and next_text == tokens[0]
             and type(confidence) in (int, float)
             and math.isfinite(confidence)
-            and confidence >= 0.85
+            and confidence >= (0.90 if normalized == "ник" else 0.85)
             and type(start) in (int, float)
             and type(end) in (int, float)
             and math.isfinite(start)
@@ -8879,7 +8880,7 @@ def remaining_nicholas_command(phrase: str) -> str:
     if not isinstance(phrase, str):
         return ""
     match = re.match(
-        r"^\s*(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас(?!\w)",
+        r"^\s*(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)(?!\w)",
         phrase.casefold().replace("ё", "е"),
     )
     return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
@@ -8909,7 +8910,7 @@ def trim_nicholas_wake_audio(wav: bytes, words: list[dict]) -> bytes:
         if not isinstance(entry, dict):
             continue
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?")
-        if word not in ("николас", "никола", "николай"):
+        if word not in ("николас", "ник", "никола", "николай"):
             continue
         timestamp = entry.get("end")
         if isinstance(timestamp, (int, float)) and math.isfinite(timestamp) and timestamp >= 0:
@@ -9122,7 +9123,7 @@ class NicholasWakeListener(QObject):
         stop = self.stop_event
         self.worker = threading.Thread(target=self._listen, args=(stop,),
                                        name="nicholas-wake-listener", daemon=True)
-        self.set_status("Ожидаю обращения «Николас»")
+        self.set_status("Ожидаю обращения «Николас» или «Ник»")
         self.worker.start()
 
     def _listen(self, stop):
@@ -9254,7 +9255,7 @@ class NicholasWakeListener(QObject):
             self.set_status("Модель установлена")
             self.resume()
             russian_information(None, "Николас · активация по имени",
-                                    "Локальное распознавание готово. Можно сказать «Николас, ...».")
+                                    "Локальное распознавание готово. Можно сказать «Николас, ...» или «Ник, ...».")
 
 
 
@@ -9656,7 +9657,7 @@ def parse_browser_open_intent(text: str) -> bool:
     if not isinstance(text, str) or not 0 < len(text) <= 150:
         return False
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = " ".join(phrase.split())
@@ -9748,7 +9749,7 @@ def parse_windows_pc_command(text: str, aliases=None) -> str | None:
     if not isinstance(text, str) or len(text) > 130:
         return None
     phrase = text.strip().casefold().replace("ё", "е")
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
@@ -9875,7 +9876,7 @@ def requested_window_focus_target(text: str):
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = " ".join(phrase.split())
@@ -10021,7 +10022,7 @@ def requested_window_close_target(text: str) -> str | None:
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = " ".join(phrase.split())
@@ -10059,7 +10060,7 @@ def requested_named_window_action(text: str):
     if not isinstance(text, str) or not 2 <= len(text.strip()) <= 150:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = " ".join(phrase.split())
@@ -10610,14 +10611,15 @@ class NPCoreChatDialog(QDialog):
         self._wake_visible_session = False
         self.mic_button.setText("🎙 Говорить")
         if self.isVisible():
-            self.status.setText("Голосовая сессия завершена. Скажи «Николас», чтобы начать новую.")
+            self.status.setText("Голосовая сессия завершена. Скажи «Николас» или «Ник», чтобы начать новую.")
         self.app.wake.resume()
 
     def _conversation_heard(self, text):
         if not self._conversation_until:
             return False
         phrase = " ".join(text.casefold().replace("ё", "е").strip(" .,!?:;").split())
-        if phrase in ("спасибо николас", "спасибо тебе николас", "все николас"):
+        if phrase in ("спасибо николас", "спасибо тебе николас", "все николас",
+                      "спасибо ник", "спасибо тебе ник", "все ник"):
             self.transcript.appendPlainText("\nТы (голос): " + text + "\nНиколас: Обращайся!")
             self.edit.clear()
             self.end_continuous_session()
@@ -12074,7 +12076,7 @@ def unresolved_activation_target(text: str) -> str | None:
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\s+", "", phrase)
     if not re.match(r"^включ(?:и|ить)\b", phrase):
         return None
@@ -12085,7 +12087,7 @@ def requested_program_target(text: str) -> str | None:
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
     phrase = text.casefold().replace("ё", "е").strip()
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", "", phrase)
     phrase = re.sub(r"[.!?]+$", "", phrase).strip()
     match = re.fullmatch(r"(?:открой|открыть|запусти|запустить|включи|включить)\s+(?:программу\s+|приложение\s+)?([а-яa-z0-9][а-яa-z0-9 ._-]{0,49})", phrase)
@@ -12131,7 +12133,7 @@ def allowed_program_for_phrase(text, entries):
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
     phrase = text.strip().casefold().replace("ё", "е")
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
@@ -12162,7 +12164,7 @@ def allowed_program_focus_for_phrase(text, entries):
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
     phrase = text.strip().casefold().replace("ё", "е")
-    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?николас\b\s*[,!:;.\-—]*\s*", "", phrase)
+    phrase = re.sub(r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*", "", phrase)
     phrase = re.sub(r"\bпожалуйста\b", " ", phrase)
     phrase = re.sub(r"[,!:;.\-—?]+", " ", phrase)
     phrase = re.sub(r"\s+", " ", phrase).strip()
@@ -13100,7 +13102,7 @@ class NicholasApp(QObject):
         night.setChecked(bool(st.get("night_mode", True)))
         night.toggled.connect(lambda v: self._set("night_mode", v))
         behavior = settings.addMenu("Поведение")
-        wake_action = behavior.addAction("🎙 Активация по имени «Николас»")
+        wake_action = behavior.addAction("🎙 Активация по имени «Николас» / «Ник»")
         wake_action.setCheckable(True)
         wake_action.setChecked(bool(st.get("wake_by_name", True)))
         wake_action.toggled.connect(self._toggle_wake)
