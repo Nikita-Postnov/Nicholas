@@ -10114,11 +10114,18 @@ def requested_named_window_action(text: str):
 
 
 def verify_window_close_async(hwnd: int, title: str, on_verified) -> None:
-    """Проверяет реальное закрытие окна без остановки Qt и без принудительного завершения."""
+    """Подтверждает закрытие любого окна, не блокируя Qt и не завершая процесс принудительно."""
     if not callable(on_verified) or not IS_WIN:
         return
     label = str(title)[:80]
     user32 = ctypes.windll.user32
+    user32.IsWindow.argtypes = [ctypes.c_void_p]
+    user32.IsWindow.restype = ctypes.c_bool
+    user32.PostMessageW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
+    ]
+    user32.PostMessageW.restype = ctypes.c_bool
+    hwnd = int(hwnd)
 
     def report(message: str) -> None:
         try:
@@ -10127,39 +10134,56 @@ def verify_window_close_async(hwnd: int, title: str, on_verified) -> None:
             pass
 
     def still_open() -> bool:
-        user32.IsWindow.argtypes = [ctypes.c_void_p]
-        user32.IsWindow.restype = ctypes.c_bool
         return bool(user32.IsWindow(hwnd))
 
-    def finish() -> None:
-        try:
-            if still_open():
-                report("Не удалось закрыть «" + label + "»: окно всё ещё открыто.")
-            else:
-                report("Закрыл «" + label + "».")
-        except (OSError, ValueError, AttributeError) as exc:
-            report("Не удалось проверить закрытие «" + label + "»: " + str(exc)[:100])
+    def pending_confirmation() -> bool:
+        enabled = getattr(user32, "IsWindowEnabled", None)
+        if enabled is not None:
+            enabled.argtypes = [ctypes.c_void_p]
+            enabled.restype = ctypes.c_bool
+            if not enabled(hwnd):
+                return True
+        popup_getter = getattr(user32, "GetLastActivePopup", None)
+        visible = getattr(user32, "IsWindowVisible", None)
+        if popup_getter is not None and visible is not None:
+            popup_getter.argtypes = [ctypes.c_void_p]
+            popup_getter.restype = ctypes.c_void_p
+            visible.argtypes = [ctypes.c_void_p]
+            visible.restype = ctypes.c_bool
+            popup = popup_getter(hwnd)
+            if popup and int(popup) != hwnd and visible(popup):
+                return True
+        return False
 
-    def first_check() -> None:
+    def check(attempt: int = 0) -> None:
         try:
             if not still_open():
-                report("Закрыл «" + label + "».")
+                report("Закрыл окно «" + label + "».")
                 return
-            if label.casefold() in ("calculator", "калькулятор"):
-                #НП: WinUI Calculator иногда не реагирует на WM_CLOSE; SC_CLOSE — штатный запрос закрытия.
-                user32.PostMessageW.argtypes = [
-                    ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t
-                ]
-                user32.PostMessageW.restype = ctypes.c_bool
-                if user32.PostMessageW(hwnd, 0x0112, 0xF060, 0):
-                    QTimer.singleShot(650, finish)
+            if pending_confirmation():
+                report("Окно «" + label + "» ожидает подтверждения в приложении. "
+                       "Проверь несохранённые данные или диалог закрытия.")
+                return
+            if attempt == 0:
+                #НП: Повторяем штатное закрытие для любого приложения, но не принудительно завершаем процесс.
+                if not user32.PostMessageW(hwnd, 0x0112, 0xF060, 0):
+                    report("Windows отказала в повторном закрытии окна «" + label + "».")
                     return
-            finish()
-        except (OSError, ValueError, AttributeError) as exc:
+            if attempt < 4:
+                QTimer.singleShot(650, lambda: check(attempt + 1))
+                return
+            visible = getattr(user32, "IsWindowVisible", None)
+            if visible is not None:
+                visible.argtypes = [ctypes.c_void_p]
+                visible.restype = ctypes.c_bool
+                if not visible(hwnd):
+                    report("Окно «" + label + "» скрыто. Приложение может продолжать работать в трее.")
+                    return
+            report("Не удалось закрыть «" + label + "»: окно всё ещё открыто.")
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
             report("Не удалось проверить закрытие «" + label + "»: " + str(exc)[:100])
 
-    QTimer.singleShot(650, first_check)
-
+    QTimer.singleShot(650, check)
 
 def execute_named_window_action(action: str, target: str, allowed_programs=(), on_verified=None):
     if action not in NAMED_WINDOW_ACTIONS or not isinstance(target, str):
