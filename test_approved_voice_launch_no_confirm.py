@@ -37,8 +37,9 @@ class ApprovedVoiceLaunchTests(unittest.TestCase):
         ns = {"re": re, "ntpath": ntpath, "Path": MockPath, "IS_WIN": True,
               "QMessageBox": Msg, "russian_question": self.confirm,
               "subprocess": SimpleNamespace(Popen=self.launch), "CREATE_NO_WINDOW": 0x08000000,
-              "QTimer": SimpleNamespace(singleShot=self.schedule)}
-        selected = [functions[x] for x in ("normalize_allowed_programs", "allowed_program_for_phrase", "allowed_program_focus_for_phrase")]
+              "QTimer": SimpleNamespace(singleShot=self.schedule),
+              "RUNTIME_DIR": Path("C:/Launcher/Runtime")}
+        selected = [functions[x] for x in ("normalize_allowed_programs", "allowed_program_for_phrase", "allowed_program_focus_for_phrase", "approved_program_launch_argv")]
         exec(compile(ast.Module(body=selected + [run], type_ignores=[]), "approved_voice", "exec"), ns)
         self.run = ns["run_allowed_program_command"]
         self.app = SimpleNamespace(state={"allowed_programs": [
