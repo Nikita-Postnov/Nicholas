@@ -8772,7 +8772,7 @@ def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) 
     if not contains_nicholas_wake(phrase) or not isinstance(words, list):
         return False
     match = re.match(
-        r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?(николас|ник)(?!\\w)",
+        r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(николас|ник)(?!\w)",
         phrase.casefold().replace("ё", "е").strip(),
     )
     if match is None:
