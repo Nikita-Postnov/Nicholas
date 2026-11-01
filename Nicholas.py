@@ -11058,6 +11058,10 @@ class NPCoreChatDialog(QDialog):
         if self.isVisible() and not self._voice_running:
             self.app.wake.resume()
 
+    def _report_window_close_result(self, message: str) -> None:
+        self.status.setText(message)
+        self.transcript.appendPlainText("\nНиколас: " + message)
+
     def _resolve_close_clarification(self, text: str, *, is_voice: bool = False) -> bool:
         phrase = " ".join(text.casefold().replace("ё", "е").strip(" .,!?").split())
         if phrase in ("закрой", "закройте", "закрыть"):
@@ -11078,7 +11082,8 @@ class NPCoreChatDialog(QDialog):
         corrected = {"кикулятор": "калькулятор", "кекулятор": "калькулятор"}.get(phrase, phrase)
         if corrected in WINDOW_NAME_ALIASES:
             result = execute_named_window_action(
-                "window_close", corrected, self.app.state.get("allowed_programs", []))
+                "window_close", corrected, self.app.state.get("allowed_programs", []),
+                on_verified=self._report_window_close_result)
             self.transcript.appendPlainText(
                 "\nТы" + (" (голос)" if is_voice else "") + ": " + text
                 + "\nНиколас: " + result)
@@ -11105,7 +11110,9 @@ class NPCoreChatDialog(QDialog):
             named = requested_named_window_action(text)
             if named is not None:
                 named_result = execute_named_window_action(
-                    named[0], named[1], self.app.state.get("allowed_programs", [])
+                    named[0], named[1], self.app.state.get("allowed_programs", []),
+                    on_verified=(self._report_window_close_result
+                                 if named[0] == "window_close" else None),
                 )
                 self._task_focus = None
                 if self._voice_running:
@@ -11119,7 +11126,8 @@ class NPCoreChatDialog(QDialog):
                 self._resume_voice()
                 return True
             close_result = close_visible_window_command(
-                text, self.app.state.get("allowed_programs", []))
+                text, self.app.state.get("allowed_programs", []),
+                on_verified=self._report_window_close_result)
             if close_result is not None:
                 self._task_focus = None
                 if self._voice_running:
@@ -11306,7 +11314,9 @@ class NPCoreChatDialog(QDialog):
                     outcome = "Закрытие отменено."
                 else:
                     outcome = execute_named_window_action(
-                        action, target, self.app.state.get("allowed_programs", []))
+                        action, target, self.app.state.get("allowed_programs", []),
+                        on_verified=(self._report_window_close_result
+                                     if action == "window_close" else None))
                 self._task_focus = None
                 self.status.setText(outcome)
                 self.transcript.appendPlainText(
@@ -12968,13 +12978,20 @@ class NicholasApp(QObject):
         if command:
             named = requested_named_window_action(command)
             if named is not None:
-                outcome = execute_named_window_action(named[0], named[1], entries)
+                outcome = execute_named_window_action(
+                    named[0], named[1], entries,
+                    on_verified=(lambda message: pet.say("status", force=True, report=message)
+                                 if pet is not None else None)
+                    if named[0] == "window_close" else None)
                 if pet is not None:
                     pet.say("status", force=True, report=outcome)
                 self._npcore_chat._resume_voice()
                 return
             close_started = time.perf_counter()
-            close_result = close_visible_window_command(command, entries)
+            close_result = close_visible_window_command(
+                command, entries,
+                on_verified=(lambda message: pet.say("status", force=True, report=message)
+                             if pet is not None else None))
             if close_result is not None:
                 self.wake.last_window_action_ms = round(
                     (time.perf_counter() - close_started) * 1000
