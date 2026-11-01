@@ -4011,13 +4011,16 @@ def bubble_position_outside_menu(
     return None
 
 
+NICHOLAS_BUBBLE_BORDER_COLOR = "#A84CFF"
+
+
 class BubbleWin(QWidget):
     """Облачко с репликой — отдельное окошко: держится в пределах экрана,
     а если над головой нет места — встаёт сбоку."""
     TAIL = 11.0
 
     def __init__(self, pet: "Pet"):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(None, Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                          | Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -4105,7 +4108,32 @@ class BubbleWin(QWidget):
             self.setGeometry(r)
         if not self.isVisible():
             self.show()
+            self._keep_behind_foreground()
         self.update()
+
+    def _keep_behind_foreground(self) -> None:
+        if not IS_WIN:
+            return
+        try:
+            user32 = ctypes.windll.user32
+            user32.GetForegroundWindow.restype = ctypes.wintypes.HWND
+            user32.GetWindowLongW.argtypes = (ctypes.wintypes.HWND, ctypes.c_int)
+            user32.GetWindowLongW.restype = ctypes.c_long
+            user32.SetWindowPos.argtypes = (
+                ctypes.wintypes.HWND, ctypes.wintypes.HWND,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            )
+            user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+            hwnd = int(self.winId())
+            flags = 0x0001 | 0x0002 | 0x0010 | 0x0200
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)
+            foreground = user32.GetForegroundWindow()
+            if foreground and foreground != hwnd and not (
+                user32.GetWindowLongW(foreground, -20) & 0x00000008
+            ):
+                user32.SetWindowPos(hwnd, foreground, 0, 0, 0, 0, flags)
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            log.warning("Не удалось опустить окно реплики: %s", exc)
 
     def paintEvent(self, _e) -> None:
         if not self.text:
@@ -4133,7 +4161,7 @@ class BubbleWin(QWidget):
         path = path.united(tail)
         quiet = getattr(self, "quiet", False)
         bg = QColor("#10161d")
-        border = QColor("#7c8aa0" if quiet and self.accent == "#4ade80" else self.accent)
+        border = QColor(NICHOLAS_BUBBLE_BORDER_COLOR)
         tc = QColor("#b9c4d0" if quiet else "#e6edf3")
         bg.setAlphaF(self.alpha)
         border.setAlphaF(self.alpha)
