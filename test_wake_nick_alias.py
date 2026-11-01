@@ -128,6 +128,30 @@ class NickWakeAliasTests(unittest.TestCase):
         with wave.open(io.BytesIO(wav), "rb") as stream:
             self.assertEqual(stream.readframes(stream.getnframes()), b"\x02\x00" * 16000)
 
+    def test_local_commands_and_program_names_strip_both_wake_names(self):
+        methods = {}
+        for name in ("parse_windows_pc_command", "requested_program_target"):
+            node = next(item for item in TREE.body if isinstance(item, ast.FunctionDef)
+                        and item.name == name)
+            scope = {
+                "re": re,
+                "WINDOWS_PC_PHRASES": {"calculator": {"открой калькулятор"}},
+                "normalize_voice_aliases": lambda _: {},
+            }
+            exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
+                         str(SOURCE), "exec"), scope)
+            methods[name] = scope[name]
+        for name in ("Ник", "Николас"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    methods["parse_windows_pc_command"](
+                        name + ", открой калькулятор"), "calculator")
+                self.assertEqual(
+                    methods["requested_program_target"](
+                        name + ", открой Гугл Хром"), "гугл хром")
+        self.assertIsNone(methods["parse_windows_pc_command"](
+            "Никита, открой калькулятор"))
+
     def test_conversation_handles_nick_alias(self):
         session = VoiceSession()
         phrase = classify_voice_turn("Ник, открой калькулятор", session, 10, has_wake=True)
