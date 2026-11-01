@@ -85,7 +85,10 @@ class FastVoiceEndpointTests(unittest.TestCase):
                         and node.name == "_nicholas_record_microphone")
         source = ast.unparse(recorder)
         self.assertIn("fast_wake = False", source)
-        self.assertIn("if on_chunk is not None and on_chunk(samples, rate):", source)
+        self.assertIn("wake_signal = ", source)
+        self.assertIn("nicholas_boost_quiet_pcm(samples, power, sensitivity)", source)
+        self.assertIn("if quick_signal:", source)
+        self.assertIn("verified_audio", source)
         self.assertIn("fast_wake = True", source)
         self.assertIn("audio_seconds += len(samples) / (rate * 2)", source)
         self.assertIn("quick=fast_wake", source)
@@ -98,7 +101,8 @@ class FastVoiceEndpointTests(unittest.TestCase):
                       if isinstance(node, ast.FunctionDef) and node.name == "_listen")
         source = ast.unparse(method)
         self.assertIn("if not early_ack:", source)
-        self.assertIn("return nicholas_quick_local_phrase(phrase_now)", source)
+        self.assertIn("return (new_speech, nicholas_quick_local_phrase(phrase_now))", source)
+        self.assertIn("last_heard_phrase", source)
         self.assertIn("verified_nicholas_wake(phrase, words, min_confidence=final_minimum)", source)
 
     def test_diagnostics_include_voice_stage_timings(self):

@@ -8618,10 +8618,29 @@ def nicholas_speech_endpoint(begin: float, last_speech: float | None, now: float
 
 
 def nicholas_voice_threshold(noise_floor: float, sensitivity: str = "normal") -> float:
-    """Ограниченный порог речи с выбранной пользователем чувствительностью."""
-    multipliers = {"high": 0.75, "normal": 1.0, "low": 1.3}
-    multiplier = multipliers.get(sensitivity, 1.0)
-    return max(300.0, min(2000.0, max(350.0, min(1800.0, noise_floor * 3.0)) * multiplier))
+    """Порог по исходной громкости: слабая речь проходит, постоянный шум отсеивается."""
+    multipliers = {"maximum": 1.25, "high": 1.75, "normal": 2.4, "low": 3.5}
+    minimums = {"maximum": 45.0, "high": 75.0, "normal": 115.0, "low": 300.0}
+    level = sensitivity if sensitivity in multipliers else "normal"
+    floor = max(0.0, noise_floor) if math.isfinite(noise_floor) else 65.0
+    return max(minimums[level], min(2000.0, floor * multipliers[level]))
+
+
+def nicholas_boost_quiet_pcm(pcm: bytes, power: float, sensitivity: str = "normal") -> bytes:
+    """Ограниченное цифровое усиление только для распознавания Vosk, без системного усиления."""
+    maximum = {"maximum": 4.0, "high": 3.0, "normal": 2.0, "low": 1.0}.get(
+        sensitivity, 2.0
+    )
+    if maximum <= 1.0 or not math.isfinite(power) or power < 12.0 or not pcm:
+        return pcm
+    gain = min(maximum, max(1.0, 650.0 / power))
+    if gain <= 1.05:
+        return pcm
+    values = array_mod.array("h")
+    values.frombytes(pcm[:len(pcm) & ~1])
+    for i, value in enumerate(values):
+        values[i] = max(-32768, min(32767, round(value * gain)))
+    return values.tobytes()
 
 
 def nicholas_has_enough_voiced_audio(seconds: float) -> bool:
@@ -8697,7 +8716,7 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
         audio_seconds = 0.0
         voiced_seconds = 0.0
         fast_wake = False
-        noise_floor = 100.0
+        noise_floor = 65.0
         while not stop.is_set() and time.monotonic() - begin < 20.0:
             kernel.WaitForSingleObject(event, 50 if on_chunk is not None else 100)
             for hdr, _buffer in headers:
@@ -8707,15 +8726,22 @@ def _nicholas_record_microphone(stop: threading.Event, sensitivity: str = "norma
                     samples = ctypes.string_at(hdr.lpData, hdr.dwBytesRecorded)
                     chunks.append(samples)
                     audio_seconds += len(samples) / (rate * 2)
-                    if on_chunk is not None and on_chunk(samples, rate):
-                        fast_wake = True
                     values = array_mod.array("h")
                     values.frombytes(samples[:len(samples) & ~1])
                     subsample = values[::16]
                     power = (sum(sample * sample for sample in subsample)
                              / max(1, len(subsample))) ** 0.5
+                    wake_signal = (on_chunk(nicholas_boost_quiet_pcm(
+                        samples, power, sensitivity), rate)
+                        if on_chunk is not None else False)
+                    verified_audio = False
+                    quick_signal = wake_signal
+                    if isinstance(wake_signal, tuple) and len(wake_signal) == 2:
+                        verified_audio, quick_signal = wake_signal
+                    if quick_signal:
+                        fast_wake = True
                     threshold = nicholas_voice_threshold(noise_floor, sensitivity)
-                    if power > threshold:
+                    if power > threshold or verified_audio:
                         last_speech = audio_seconds
                         voiced_seconds += len(samples) / (rate * 2)
                     else:
@@ -9148,11 +9174,12 @@ class NicholasWakeListener(QObject):
                 segments = []
                 words = []
                 early_ack = False
+                last_heard_phrase = ""
                 evidence = WakeWordEvidence()
                 self._last_wake_command_progress = ""
 
                 def process_audio_chunk(pcm, rate):
-                    nonlocal recognizer, early_ack
+                    nonlocal recognizer, early_ack, last_heard_phrase
                     if recognizer is None:
                         recognizer = KaldiRecognizer(model, rate)
                         recognizer.SetWords(True)
@@ -9166,6 +9193,8 @@ class NicholasWakeListener(QObject):
                     partial = ("" if partial_info is None
                                else str(partial_info.get("partial") or ""))
                     phrase_now = " ".join((*segments, partial)).strip()
+                    new_speech = bool(phrase_now and phrase_now != last_heard_phrase)
+                    last_heard_phrase = phrase_now
                     partial_ready = (
                         result is not None
                         or nicholas_partial_command_ready(
@@ -9188,7 +9217,7 @@ class NicholasWakeListener(QObject):
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
                         self.last_wake_progress_at = time.monotonic()
-                    return nicholas_quick_local_phrase(phrase_now)
+                    return new_speech, nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
                 try:
@@ -11972,7 +12001,7 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("NPCore", status),
         ("Последний успешный ответ NPCore", recent),
         ("Активация по имени", voice),
-        ("Чувствительность микрофона", {"high": "Высокая", "normal": "Обычная", "low": "Низкая"}.get(app.state.get("mic_sensitivity", "normal"), "Обычная")),
+        ("Чувствительность микрофона", {"maximum": "Максимальная (тихий голос)", "high": "Высокая", "normal": "Обычная", "low": "Низкая"}.get(app.state.get("mic_sensitivity", "normal"), "Обычная")),
         ("Ошибок микрофона подряд", str(getattr(app.wake, "_fails", 0))),
         ("Речевых записей в сеансе", str(getattr(app.wake, "capture_count", 0))),
         ("Распознано обращений", str(getattr(app.wake, "wake_count", 0))),
@@ -13265,7 +13294,8 @@ class NicholasApp(QObject):
         wake_status.setEnabled(False)
         sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
         sensitivity_group = QActionGroup(sensitivity_menu)
-        for level, label in (("high", "Высокая"), ("normal", "Обычная"), ("low", "Низкая")):
+        for level, label in (("maximum", "Максимальная (тихий голос)"),
+                             ("high", "Высокая"), ("normal", "Обычная"), ("low", "Низкая")):
             option = sensitivity_menu.addAction(label)
             option.setCheckable(True)
             option.setChecked(st.get("mic_sensitivity", "normal") == level)
