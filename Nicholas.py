@@ -11070,6 +11070,19 @@ class NPCoreChatDialog(QDialog):
                 self.status.setText("Для запуска сначала добавь программу в Настройки Николаса → Разрешённые программы.")
                 self.transcript.appendPlainText("\nНиколас: Для запуска этой программы один раз выбери её EXE в меню «Разрешённые программы».")
                 return True
+            target = unresolved_activation_target(text)
+            if target is not None:
+                message = (f"Уточни, что нужно включить: «{target}» — это приложение Windows "
+                           "или другая функция? Если приложение, добавь его EXE в "
+                           "«Настройки Николаса → Разрешённые программы». "
+                           "Никакое действие пока не выполнено.")
+                self.status.setText("Нужно уточнить объект команды: " + target)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if is_voice else "") + ": " + text
+                    + "\nНиколас: " + message)
+                self.edit.clear()
+                self._resume_voice()
+                return True
             return False
         self._task_focus = None
         if self._voice_running:
@@ -12050,6 +12063,17 @@ def normalize_allowed_programs(entries) -> list[dict[str, str]]:
 
 
 #НП: Отделяем запросы на приложения от обычных вопросов NPCore.
+def unresolved_activation_target(text: str) -> str | None:
+    if not isinstance(text, str) or not 0 < len(text) <= 130:
+        return None
+    phrase = text.casefold().replace("ё", "е").strip()
+    phrase = re.sub(r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?николас\\b\\s*[,!:;.\\-—]*\\s*", "", phrase)
+    phrase = re.sub(r"^(?:ты можешь|можешь|не мог бы|будь добр|будь добра)\\s+", "", phrase)
+    if not re.match(r"^включ(?:и|ить)\\b", phrase):
+        return None
+    return requested_program_target(text)
+
+
 def requested_program_target(text: str) -> str | None:
     if not isinstance(text, str) or not 0 < len(text) <= 130:
         return None
