@@ -13326,6 +13326,7 @@ class NicholasApp(QObject):
 
     def _github_update_worker(self, supplied_github_token: str = "") -> None:
         try:
+            source_label = "GitHub (прямое подключение, main)"
             if supplied_github_token:
                 content = fetch_nicholas_update_via_github(supplied_github_token)
                 try:
@@ -13335,6 +13336,7 @@ class NicholasApp(QObject):
             else:
                 try:
                     content = fetch_nicholas_update_via_npcore()
+                    source_label = "NPCore → GitHub (main)"
                 except Exception as npcore_exc:
                     token = load_nicholas_github_token()
                     if not token:
@@ -13348,6 +13350,7 @@ class NicholasApp(QObject):
                         self.github_update_checked.emit(
                             None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
                         return
+            self._nicholas_update_source = source_label
             self.github_update_checked.emit(content, "")
         except Exception as exc:
             self.github_update_checked.emit(None, str(exc))
@@ -13386,12 +13389,21 @@ class NicholasApp(QObject):
             russian_warning(None, "Обновление Николаса", "Не удалось получить Nicholas.py.")
             return
         try:
-            if hashlib.sha256(SCRIPT_PATH.read_bytes()).digest() == hashlib.sha256(content).digest():
-                russian_information(None, "Обновление Николаса", "Уже установлена актуальная версия из main.")
+            source_label = getattr(self, "_nicholas_update_source", "GitHub (main)")
+            local_sha = hashlib.sha256(SCRIPT_PATH.read_bytes()).hexdigest()
+            received_sha = hashlib.sha256(content).hexdigest()
+            if local_sha == received_sha:
+                russian_information(
+                    None, "Обновление Николаса",
+                    "Файлы совпадают. Обновление не требуется.\nИсточник: " + source_label,
+                )
                 return
             if not ask_russian_confirmation(
                 None, "Обновление Николаса",
-                "Загружена другая версия Nicholas.py из приватного GitHub (ветка main).\n\n"
+                "Полученный Nicholas.py отличается от установленного.\n"
+                "Источник: " + source_label + "\n"
+                "Установленный SHA-256: " + local_sha[:12] + "\n"
+                "Полученный SHA-256: " + received_sha[:12] + "\n\n"
                 "Заменить текущий файл? Будет создана резервная копия, затем Николас перезапустится.\n"
                 "Настройки и данные NPCore не удаляются.",
             ):
