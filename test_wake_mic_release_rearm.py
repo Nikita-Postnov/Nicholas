@@ -67,7 +67,7 @@ class WakeMicReleaseTests(unittest.TestCase):
         self.scheduled.pop()[1]()
         self.assertEqual(len(self.threads), 1)
         self.assertTrue(self.threads[0].started)
-        self.wake.set_status.assert_called_with("Ожидаю обращения «Николас»")
+        self.wake.set_status.assert_called_with("Ожидаю обращения «Николас» или «Ник»")
 
     def test_no_rearm_while_wake_paused(self):
         self.wake.paused = True
