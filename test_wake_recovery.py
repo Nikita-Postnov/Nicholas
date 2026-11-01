@@ -30,10 +30,16 @@ class WakeRecoveryTests(unittest.TestCase):
         namespace = {"time": time, "log": Mock(), "QTimer": SimpleNamespace(singleShot=Mock())}
         exec(compile(ast.Module(body=[handler], type_ignores=[]), str(SOURCE), "exec"), namespace)
         wake = SimpleNamespace(_fails=0, failed=False, _retry_at=0.0, paused=False, set_status=Mock(), refresh=Mock())
-        app = SimpleNamespace(_quitting=False, wake=wake, state={"wake_by_name": True})
+        pet = SimpleNamespace(release_wake_ack=Mock())
+        app = SimpleNamespace(
+            _quitting=False, wake=wake, state={"wake_by_name": True},
+            pet=pet, _wake_gesture_early=True,
+        )
         for _ in range(9):
             namespace["_on_wake_error"](app, "Микрофон занят")
         self.assertEqual(wake._fails, 9)
+        self.assertFalse(app._wake_gesture_early)
+        self.assertEqual(pet.release_wake_ack.call_count, 9)
         self.assertFalse(wake.failed)
         self.assertGreater(wake._retry_at, time.monotonic())
         namespace["QTimer"].singleShot.assert_called_with(300000, wake.refresh)
