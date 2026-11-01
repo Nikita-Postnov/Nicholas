@@ -8771,13 +8771,19 @@ def contains_nicholas_wake(phrase: str) -> bool:
 def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) -> bool:
     if not contains_nicholas_wake(phrase) or not isinstance(words, list):
         return False
+    match = re.match(
+        r"^(?:(?:эй|слушай)\\s*[,!:;.\\-—]*\\s*)?(николас|ник)(?!\\w)",
+        phrase.casefold().replace("ё", "е").strip(),
+    )
+    if match is None:
+        return False
     for index, entry in enumerate(words[:3]):
         if not isinstance(entry, dict):
             return False
         word = str(entry.get("word") or "").casefold().replace("ё", "е").strip(".,!?;:")
         if index == 0 and word in ("эй", "слушай"):
             continue
-        if word not in ("николас", "ник"):
+        if word != match.group(1):
             return False
         confidence = entry.get("conf")
         start = entry.get("start")
