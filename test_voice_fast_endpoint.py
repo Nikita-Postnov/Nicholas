@@ -41,6 +41,8 @@ class FastVoiceEndpointTests(unittest.TestCase):
         self.assertTrue(eligible("Николас, закрой калькулятор"))
         self.assertTrue(eligible("Николас, открой калькулятор"))
         self.assertTrue(eligible("Николас, сверни хром"))
+        self.assertTrue(eligible("Ник, скрой"))
+        self.assertTrue(eligible("Николас, сокрой"))
         self.assertTrue(eligible("Эй Николас, закрой окно калькулятора"))
         for phrase in (
             "Николас",
