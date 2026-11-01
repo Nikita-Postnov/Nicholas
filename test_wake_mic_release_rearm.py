@@ -53,12 +53,30 @@ class WakeMicReleaseTests(unittest.TestCase):
         )
         self.wake.refresh = lambda: self.method(self.wake)
 
+    def test_resume_after_dialog_close_schedules_prompt_refresh(self):
+        wake_class = next(node for node in TREE.body if isinstance(node, ast.ClassDef)
+                          and node.name == "NicholasWakeListener")
+        resume_method = next(node for node in wake_class.body
+                             if isinstance(node, ast.FunctionDef) and node.name == "resume")
+        scheduled = []
+        ns = {"QTimer": types.SimpleNamespace(
+            singleShot=lambda delay, fn: scheduled.append((delay, fn)))}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[resume_method], type_ignores=[])),
+                     "Nicholas.py", "exec"), ns)
+        self.wake.paused = True
+        self.wake.refresh = Mock()
+        ns["resume"](self.wake)
+        self.assertFalse(self.wake.paused)
+        self.assertEqual([delay for delay, _ in scheduled], [50])
+        scheduled[0][1]()
+        self.wake.refresh.assert_called_once_with()
+
     def test_active_dialog_microphone_defers_wake_capture(self):
         self.wake.refresh()
         self.assertFalse(self.threads)
         self.wake.stop.assert_called_once_with()
         self.wake.set_status.assert_called_with("Ожидаю освобождения микрофона")
-        self.assertEqual([delay for delay, _ in self.scheduled], [250])
+        self.assertEqual([delay for delay, _ in self.scheduled], [100])
         self.assets.assert_not_called()
 
     def test_listener_rearms_after_microphone_worker_exits(self):
@@ -82,7 +100,7 @@ class WakeMicReleaseTests(unittest.TestCase):
         self.wake.worker = previous
         self.wake.refresh()
         self.assertEqual(len(self.threads), 0)
-        self.assertEqual([delay for delay, _ in self.scheduled], [250])
+        self.assertEqual([delay for delay, _ in self.scheduled], [100])
 
 
 if __name__ == "__main__":

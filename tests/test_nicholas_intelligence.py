@@ -1,5 +1,6 @@
 """Natural-language PC commands remain bounded and require explicit approval."""
 import ast
+import ntpath
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -18,6 +19,10 @@ def executable(node, ns):
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
                  "<nicholas-intelligence-test>", "exec"), ns)
     return ns[node.name]
+
+
+ACTION_REQUEST = executable(FUNCS["looks_like_windows_action_request"], {"re": re})
+NORMALIZE_ALLOWED = executable(FUNCS["normalize_allowed_programs"], {"re": re, "ntpath": ntpath})
 
 
 class Confirm:
@@ -94,7 +99,8 @@ class ContextualWindowsTests(unittest.TestCase):
     def test_only_allowlisted_model_actions_dispatch(self):
         function = executable(
             DIALOG_METHODS["pc_intent_result"],
-            {"WINDOWS_PC_TITLES": {"shutdown": "Выключение", "calculator": "Калькулятор"}})
+            {"WINDOWS_PC_TITLES": {"shutdown": "Выключение", "calculator": "Калькулятор"},
+             "looks_like_windows_action_request": ACTION_REQUEST})
         approved = Dialog()
         function(approved, {"ok": True, "intent": "windows", "action": "shutdown"}, None)
         approved._handle_pc_command.assert_called_once_with(
@@ -117,7 +123,8 @@ class ContextualWindowsTests(unittest.TestCase):
 
     def test_old_server_and_network_errors_fallback_to_chat(self):
         method = executable(DIALOG_METHODS["pc_intent_result"],
-                            {"WINDOWS_PC_TITLES": {"shutdown": "Выключение"}})
+                            {"WINDOWS_PC_TITLES": {"shutdown": "Выключение"},
+                             "looks_like_windows_action_request": ACTION_REQUEST})
         dlg = Dialog()
         method(dlg, None, ("HTTP", "404 Not Found"))
         dlg._send_chat.assert_called_once_with(
@@ -139,12 +146,33 @@ class ContextualWindowsTests(unittest.TestCase):
     def test_companion_posts_to_scoped_npcore_endpoint(self):
         method = executable(
             next(n for n in COMPANION.body if isinstance(n, ast.FunctionDef)
-                 and n.name == "windows_intent"), {})
-        client = SimpleNamespace(_run=Mock())
+                 and n.name == "windows_intent"),
+            {"normalize_allowed_programs": NORMALIZE_ALLOWED})
+        client = SimpleNamespace(
+            _run=Mock(),
+            app=SimpleNamespace(state={"allowed_programs": [
+                {"name": "Калькулятор", "path": r"C:\Windows\System32\calc.exe"}
+            ]}),
+        )
         method(client, "Открой калькулятор", [{"role": "user", "content": "text"}])
         self.assertEqual(client._run.call_args.args[:3],
                          ("windows_intent", "POST", "/api/desk/windows/interpret"))
-        self.assertEqual(client._run.call_args.args[3]["text"], "Открой калькулятор")
+        payload = client._run.call_args.args[3]
+        self.assertEqual(payload["text"], "Открой калькулятор")
+        self.assertEqual(payload["allowed_programs"], ["Калькулятор"])
+        self.assertNotIn("calc.exe", str(payload))
+
+    def test_unknown_action_failure_requires_clarification(self):
+        method = executable(
+            DIALOG_METHODS["pc_intent_result"],
+            {"WINDOWS_PC_TITLES": {"shutdown": "Выключение"},
+             "looks_like_windows_action_request": ACTION_REQUEST,
+             "unresolved_activation_target": lambda text: "регулятор"})
+        dlg = Dialog("Ник, включи регулятор")
+        method(dlg, None, ("HTTP", "503 Unavailable"))
+        dlg._send_chat.assert_not_called()
+        dlg._handle_pc_command.assert_not_called()
+        self.assertIn("Ничего не выполнял", str(dlg.transcript.appendPlainText.call_args))
 
 
 if __name__ == "__main__":
