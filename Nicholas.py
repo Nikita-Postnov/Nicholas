@@ -9683,8 +9683,6 @@ def looks_like_windows_intent(text: str) -> bool:
     """Предфильтр возможного локального действия, без воздействия на обычный чат."""
     if not isinstance(text, str) or not 0 < len(text.strip()) <= 300:
         return False
-    if looks_like_windows_action_request(text):
-        return True
     return bool(re.search(
         r"\b(?:пк|комп\w*|ноут\w*|виндовс|windows|экран\w*|"
         r"громк\w*|звук\w*|тиш\w*|калькулятор\w*|блокнот\w*|"
@@ -10798,7 +10796,7 @@ class NPCoreChatDialog(QDialog):
                 "\nПовтори фразу или исправь текст и нажми «Отправить».")
             self.send.setEnabled(True)
         else:
-            if looks_like_windows_intent(text) and self.app.rem.connected:
+            if (looks_like_windows_intent(text) or looks_like_windows_action_request(text)) and self.app.rem.connected:
                 self._request_pc_intent(text, is_voice=True)
             else:
                 self.submit()
@@ -11187,7 +11185,7 @@ class NPCoreChatDialog(QDialog):
                 self._voice_running = False
             self._begin_record_delete(delete_intent, text)
             return
-        if looks_like_windows_intent(text):
+        if looks_like_windows_intent(text) or looks_like_windows_action_request(text):
             self._request_pc_intent(text, is_voice=False)
         else:
             self._send_chat(text)
