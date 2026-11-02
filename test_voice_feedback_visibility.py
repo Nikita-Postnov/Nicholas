@@ -13,7 +13,7 @@ APP = next(node for node in TREE.body
            if isinstance(node, ast.ClassDef) and node.name == "NicholasApp")
 WAKE = next(node for node in TREE.body
             if isinstance(node, ast.ClassDef) and node.name == "NicholasWakeListener")
-METHODS = {"_voice_feedback", "_on_wake_acknowledged", "_on_wake_recording_finished",
+METHODS = {"_voice_feedback", "_on_wake_acknowledged", "_on_wake_progress", "_on_wake_recording_finished",
            "_on_wake_rejected", "_on_wake_observed"}
 NODES = [node for node in APP.body
          if isinstance(node, ast.FunctionDef) and node.name in METHODS]
@@ -87,6 +87,16 @@ class VoiceFeedbackTests(unittest.TestCase):
         self.assertTrue(app._npcore_chat.status.text)
         self.assertTrue(app.wake.last_voice_feedback)
 
+    def test_live_partial_text_does_not_pollute_history(self):
+        app = FakeApp()
+        app._on_wake_acknowledged()
+        initial_history = len(app.pet.said)
+        app._on_wake_progress("открой калькулятор")
+        self.assertIn("открой калькулятор", app.pet.bubble[0])
+        self.assertEqual(len(app.pet.said), initial_history)
+        self.assertTrue(app._wake_gesture_early)
+        app._on_wake_recording_finished()
+
     def test_rejected_final_recognition_reports_what_was_heard(self):
         app = FakeApp()
         app._on_wake_acknowledged()
@@ -117,6 +127,9 @@ class VoiceFeedbackTests(unittest.TestCase):
         wake_source = ast.get_source_segment(SOURCE.read_text(encoding="utf-8-sig"), WAKE)
         app_source = ast.get_source_segment(SOURCE.read_text(encoding="utf-8-sig"), APP)
         self.assertIn("rejected = Signal(str)", wake_source)
+        self.assertIn("progress = Signal(str)", wake_source)
+        self.assertIn("self.progress.emit(", wake_source)
+        self.assertIn("self.wake.progress.connect(self._on_wake_progress)", app_source)
         self.assertIn("self.rejected.emit(", wake_source)
         self.assertIn("self.wake.rejected.connect(self._on_wake_rejected)", app_source)
         self.assertIn("Что я услышал в последний раз", app_source)
