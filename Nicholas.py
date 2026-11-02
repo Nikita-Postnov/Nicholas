@@ -10899,7 +10899,8 @@ class NPCoreChatDialog(QDialog):
     def _conversation_tick(self, generation):
         if generation != self._conversation_generation or not self._conversation_until:
             return
-        if time.monotonic() >= self._conversation_until or not self.isVisible():
+        if (time.monotonic() >= self._conversation_until or not self.isVisible()
+                or not self.app.rem.connected):
             self.end_continuous_session()
             return
         talker = getattr(self.app, 'speech', None)
@@ -13337,7 +13338,8 @@ class NicholasApp(QObject):
             pet.release_wake_ack()
         self._wake_gesture_early = False
         self.open_npcore_chat()
-        self._npcore_chat.begin_continuous_session()
+        if self.rem.connected:
+            self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
         recognized = str(phrase or "").strip()[:180]
         self.wake.last_user_phrase = recognized
