@@ -1,0 +1,37 @@
+name: Nicholas context menu stacking
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Nicholas.py
+      - tests/test_nicholas_menu_zorder.py
+      - .github/workflows/nicholas-menu-zorder.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Nicholas.py
+      - tests/test_nicholas_menu_zorder.py
+      - .github/workflows/nicholas-menu-zorder.yml
+
+jobs:
+  menu-zorder:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Nicholas syntax
+        run: python -m py_compile Nicholas.py
+      - name: Verify menu priority, popup nesting and existing menu actions
+        run: >-
+          python -m unittest -v
+          tests.test_nicholas_menu_zorder
+          tests.test_nicholas_menu_overlap
+          tests.test_nicholas_menu_flyouts
+          tests.test_nicholas_bubble_menu
