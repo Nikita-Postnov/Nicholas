@@ -1,0 +1,22 @@
+name: Nicholas Choice voice integration
+
+on:
+  pull_request:
+    paths:
+      - "Nicholas.py"
+      - "test_choice_voice_integration.py"
+      - ".github/workflows/choice-voice-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  voice-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Nicholas
+        run: python -m py_compile Nicholas.py
+      - name: Verify voice routing
+        run: python -m unittest -v test_choice_voice_integration
