@@ -13191,9 +13191,15 @@ class NicholasApp(QObject):
         if not IS_WIN or not menu.isVisible():
             return
         try:
-            ctypes.windll.user32.SetWindowPos(
-                int(menu.winId()), -1, 0, 0, 0, 0,
-                0x0001 | 0x0002 | 0x0010 | 0x0200,
+            set_position = ctypes.windll.user32.SetWindowPos
+            set_position.argtypes = (
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            )
+            set_position.restype = ctypes.c_int
+            set_position(
+                ctypes.c_void_p(int(menu.winId())), ctypes.c_void_p(-1),
+                0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200,
             )
         except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
             log.debug("Не удалось установить контекстное меню поверх персонажа", exc_info=True)
