@@ -200,13 +200,13 @@ def parse_choice_voice_command(text: str) -> tuple[str, str] | None:
 
 def infer_choice_managed_intent(text: str) -> tuple[str, str] | None:
     command = str(text or "").casefold().strip()
-    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\\s]+", "", command).strip()
-    command = re.sub(r"[.!?\\s]+$", "", command).strip()
-    match = re.fullmatch(r"(запусти|открой|останови|закрой|перезапусти)\\s+(.+)", command)
+    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\s]+", "", command).strip()
+    command = re.sub(r"[.!?\s]+$", "", command).strip()
+    match = re.fullmatch(r"(запусти|открой|останови|закрой|перезапусти)\s+(.+)", command)
     if match is None:
         return None
-    target = re.sub(r"^(?:скрипт|приложение|программу)\\s+", "", match.group(2)).strip()
-    if not target or re.search(r"\\s+(?:и|затем|потом|а)\\s+", target):
+    target = re.sub(r"^(?:скрипт|приложение|программу)\s+", "", match.group(2)).strip()
+    if not target or re.search(r"\s+(?:и|затем|потом|а)\s+", target):
         return None
     status = ROOT / "Data" / "Choice" / "control" / "status.json"
     try:
