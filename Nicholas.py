@@ -61,6 +61,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections import deque
 from dataclasses import dataclass, replace as dc_replace
 from pathlib import Path
@@ -165,6 +166,74 @@ def launcher_root() -> Path:
 ROOT = launcher_root()
 RUNTIME_DIR = ROOT / "Runtime"
 DATA_DIR = Path(os.environ.get("NICHOLAS_DATA") or ROOT / "Data" / APP_NAME)
+
+
+# Choice управляется только через общую локальную папку Launcher/Data/Choice/control.
+# Системные команды не выполняются напрямую: Choice проверяет каждую цель по своему списку.
+def parse_choice_voice_command(text: str) -> tuple[str, str] | None:
+    command = str(text or "").casefold().strip()
+    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\\s]+", "", command).strip()
+    command = re.sub(r"[.!?\\s]+$", "", command).strip()
+    if re.fullmatch(
+        r"(?:что|какие)\\s+(?:сейчас\\s+)?(?:работает|запущено|приложения запущены|скрипты запущены)\\s+в\\s+(?:choice|чойс|чойсе)",
+        command,
+    ) or command in ("статус choice", "состояние choice", "проверь choice", "статус чойс", "состояние чойс"):
+        return "status", ""
+    match = re.fullmatch(
+        r"(запусти|открой|включи|останови|закрой|выключи|перезапусти|перезапуск|"
+        r"проверь|статус|состояние)\\s+(.+?)\\s+(?:в|через)\\s+(?:choice|чойс|чойсе)",
+        command,
+    )
+    if match is None:
+        return None
+    action_map = {
+        "запусти": "start", "открой": "start", "включи": "start",
+        "останови": "stop", "закрой": "stop", "выключи": "stop",
+        "перезапусти": "restart", "перезапуск": "restart",
+        "проверь": "status", "статус": "status", "состояние": "status",
+    }
+    target = re.sub(r"^(?:скрипт|приложение|программу|программа)\\s+", "", match.group(2)).strip()
+    if not target or len(target) > 180 or re.search(r"\\s+(?:и|затем|потом)\\s+", target):
+        return None
+    return action_map[match.group(1)], target
+
+
+def send_choice_voice_request(action: str, target: str = "") -> str:
+    if action not in ("status", "start", "stop", "restart"):
+        raise ValueError("Недопустимая команда Choice")
+    base = ROOT / "Data" / "Choice" / "control"
+    status = base / "status.json"
+    try:
+        info = json.loads(status.read_text(encoding="utf-8"))
+        if not isinstance(info, dict) or time.time() - float(info.get("ts", 0)) > 12:
+            raise ValueError("Choice не отвечает")
+    except (OSError, TypeError, ValueError, UnicodeError) as exc:
+        raise RuntimeError("Choice не запущен или не отвечает") from exc
+    request_id = uuid.uuid4().hex
+    folder = base / "inbox"
+    folder.mkdir(parents=True, exist_ok=True)
+    destination = folder / (request_id + ".json")
+    temporary = folder / (request_id + ".tmp")
+    try:
+        temporary.write_text(json.dumps(
+            {"id": request_id, "ts": time.time(), "action": action, "target": target},
+            ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return request_id
+
+
+def read_choice_voice_result(request_id: str) -> dict | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", request_id):
+        return None
+    source = ROOT / "Data" / "Choice" / "control" / "outbox" / (request_id + ".json")
+    try:
+        result = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    source.unlink(missing_ok=True)
+    return result if isinstance(result, dict) else None
 
 
 #НП: Обновления приватного Nicholas через защищённое подключение NPCore.
@@ -11209,8 +11278,49 @@ class NPCoreChatDialog(QDialog):
         self._resume_voice()
         return True
 
+    def _handle_choice_voice_command(self, text: str, *, is_voice: bool = False) -> bool:
+        parsed = parse_choice_voice_command(text)
+        if parsed is None:
+            return False
+        action, target = parsed
+        if getattr(self, "_voice_running", False):
+            self.microphone.stop(cancel=True)
+            self._voice_running = False
+        try:
+            request_id = send_choice_voice_request(action, target)
+        except (OSError, ValueError, RuntimeError) as exc:
+            result = str(exc)
+            self.status.setText(result)
+            self.transcript.appendPlainText("\\nНиколас: " + result)
+            self.edit.clear()
+            self._resume_voice()
+            return True
+        self.status.setText("Проверяю выполнение в Choice…")
+        self.transcript.appendPlainText("\\nТы" + (" (голос)" if is_voice else "") +
+                                        ": " + text + "\\nНиколас: Команда передана Choice.")
+        self.edit.clear()
+
+        def poll_reply(attempt=0):
+            response = read_choice_voice_result(request_id)
+            if response is not None:
+                message = str(response.get("message") or "Choice ответил без подробностей")[:500]
+                self.status.setText(message)
+                self.transcript.appendPlainText("\\nНиколас: " + message)
+                return
+            if attempt < 10:
+                QTimer.singleShot(350, lambda: poll_reply(attempt + 1))
+            else:
+                self.status.setText("Choice не подтвердил выполнение команды")
+                self.transcript.appendPlainText(
+                    "\\nНиколас: Choice не ответил. Проверь приложение и его состояние.")
+        QTimer.singleShot(350, poll_reply)
+        self._resume_voice()
+        return True
+
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
+        if action_override is None and self._handle_choice_voice_command(text, is_voice=is_voice):
+            return True
         action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
         if action not in WINDOWS_PC_TITLES:
             handler = getattr(self.app, "run_allowed_program_command", None)
