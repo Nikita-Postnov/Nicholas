@@ -10823,6 +10823,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_auto = False
         self._voice_request = False
         self._voice_action = False
+        self._chat_voice_feedback_pending = False
         self._voice_quick_pending = None
         self._record_pending = None
         self._pc_intent_pending = None
@@ -11250,6 +11251,7 @@ class NPCoreChatDialog(QDialog):
                 message = "Не удалось сохранить запись: " + str(err[1])
             self.status.setText(message)
             self.transcript.appendPlainText("\nНиколас: " + message)
+            self.app._voice_feedback("❌ " + message[:210], stage="error")
             return
         rows = (data or {}).get("items") if isinstance(data, dict) else None
         items = [item for item in (rows or []) if isinstance(item, dict)]
@@ -11270,11 +11272,13 @@ class NPCoreChatDialog(QDialog):
                 message += "\nЧасть записей не создана: " + str(errors[0].get("error") or "ошибка")
             self.status.setText("Запись подтверждена сервером NPCore")
             self.transcript.appendPlainText("\nНиколас: " + message)
+            self.app._voice_feedback("✅ " + message[:250], stage="success")
             self._resume_voice()
         else:
             problem = str(errors[0].get("error") or "сервер не подтвердил создание") if errors else "сервер не вернул результат"
             self.status.setText("Не удалось записать: " + problem)
             self.transcript.appendPlainText("\nНиколас: Не удалось записать: " + problem)
+            self.app._voice_feedback("❌ Не удалось записать: " + problem[:200], stage="error")
 
     def voice_action_result(self, data, err):
         self._voice_action = False
@@ -11656,26 +11660,41 @@ class NPCoreChatDialog(QDialog):
         if self._voice_running:
             self.microphone.stop(cancel=True)
             self._voice_running = False
+        self._chat_voice_feedback_pending = bool(self._conversation_until)
         self.transcript.appendPlainText("\nТы: " + text)
         self.edit.clear()
         self.send.setEnabled(False)
         self.status.setText("Николас думает…")
+        if self._chat_voice_feedback_pending:
+            self.app._voice_feedback("⏳ Запрос передан NPCore. Жду ответа…",
+                                     stage="processing")
         self.app.companion.chat(text, list(self.history), self._task_focus)
         self.history.append({"role": "user", "content": text})
         self.history = self.history[-10:]
 
     def finished_answer(self, data, err):
         self.send.setEnabled(True)
+        voice_feedback = bool(self._chat_voice_feedback_pending)
+        self._chat_voice_feedback_pending = False
         if not self.isVisible():
             return
         if err:
             self.status.setText("Ошибка: " + err[1])
             self.transcript.appendPlainText("\nНиколас: Не удалось получить ответ сервера.")
+            if voice_feedback:
+                self.app._voice_feedback("❌ NPCore не ответил: " + str(err[1])[:160],
+                                         stage="error")
             return
         answer = str((data or {}).get("content") or "").strip()
         if not answer:
             self.status.setText("Пустой ответ ИИ")
+            if voice_feedback:
+                self.app._voice_feedback("⚠️ NPCore вернул пустой ответ.",
+                                         stage="error")
             return
+        if voice_feedback:
+            self.app._voice_feedback("✅ Ответ Николаса: " + format_nicholas_chat(answer)[:270],
+                                     stage="success", duration=14.0)
         self.transcript.appendPlainText("\nНиколас: " + format_nicholas_chat(answer))
         incoming_focus = data.get("focus") if isinstance(data, dict) else None
         self._task_focus = incoming_focus if (
