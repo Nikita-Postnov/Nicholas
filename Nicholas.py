@@ -9232,6 +9232,7 @@ class NicholasWakeListener(QObject):
     healthy = Signal()
     observed = Signal(bool)
     rejected = Signal(str)
+    progress = Signal(str)
 
     def __init__(self, app):
         super().__init__(app)
@@ -9342,9 +9343,10 @@ class NicholasWakeListener(QObject):
                 last_heard_phrase = ""
                 evidence = WakeWordEvidence()
                 self._last_wake_command_progress = ""
+                last_ui_progress_at = 0.0
 
                 def process_audio_chunk(pcm, rate):
-                    nonlocal recognizer, early_ack, last_heard_phrase
+                    nonlocal recognizer, early_ack, last_heard_phrase, last_ui_progress_at
                     if recognizer is None:
                         recognizer = KaldiRecognizer(model, rate)
                         recognizer.SetWords(True)
@@ -9382,6 +9384,9 @@ class NicholasWakeListener(QObject):
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
                         self.last_wake_progress_at = time.monotonic()
+                        if self.last_wake_progress_at - last_ui_progress_at >= 0.55:
+                            last_ui_progress_at = self.last_wake_progress_at
+                            self.progress.emit(progress_command[:150])
                     return new_speech, nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
@@ -12962,6 +12967,7 @@ class NicholasApp(QObject):
         self.wake = NicholasWakeListener(self)
         self._wake_gesture_early = False
         self.wake.acknowledged.connect(self._on_wake_acknowledged)
+        self.wake.progress.connect(self._on_wake_progress)
         self.wake.recording_finished.connect(self._on_wake_recording_finished)
         self.wake.observed.connect(self._on_wake_observed)
         self.wake.rejected.connect(self._on_wake_rejected)
@@ -13215,7 +13221,8 @@ class NicholasApp(QObject):
             self.wake.start_install()
 
     def _voice_feedback(self, message: str, *, stage: str = "status",
-                        log_chat: bool = False, duration: float = 0.0) -> None:
+                        log_chat: bool = False, duration: float = 0.0,
+                        record_history: bool = True) -> None:
         """Видимое состояние голосового диалога, даже если TTS отключена."""
         message = str(message or "").strip()[:360]
         if not message:
@@ -13237,7 +13244,8 @@ class NicholasApp(QObject):
         lifespan = duration or (5.0 if stage in ("listening", "processing") else 10.0)
         lifespan = max(lifespan, speech_duration(message, pet.st.get("speech", "normal")))
         pet.bubble = (message, now, lifespan)
-        pet.said.append((dt.datetime.now().strftime("%H:%M"), message.replace("\n", " ")))
+        if record_history:
+            pet.said.append((dt.datetime.now().strftime("%H:%M"), message.replace("\n", " ")))
         if stage not in ("listening",):
             pet.talk = ("talk", now, min(lifespan, 5.0))
         pet.update()
@@ -13268,6 +13276,14 @@ class NicholasApp(QObject):
             self.pet.update()
             self._voice_feedback("🎙 Слышу обращение. Говори команду до конца фразы.",
                                  stage="listening")
+
+    def _on_wake_progress(self, text: str) -> None:
+        if not self._wake_gesture_early or self._quitting or self.wake.paused:
+            return
+        heard = str(text or "").strip()[:150]
+        if heard:
+            self._voice_feedback("🎙 Слышу: «" + heard + "»\nПродолжай говорить…",
+                                 stage="listening", record_history=False)
 
     def _on_wake_recording_finished(self):
         if self._wake_gesture_early:
