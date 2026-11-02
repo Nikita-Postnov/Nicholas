@@ -9250,6 +9250,9 @@ class NicholasWakeListener(QObject):
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
         self.last_recognized_phrase = ""
+        self.last_user_phrase = ""
+        self.last_voice_feedback = "Голосовых команд ещё не было"
+        self.last_voice_feedback_at = 0.0
         self.last_audio_capture_ms = None
         self.last_vosk_finalize_ms = None
         self.last_window_action_ms = None
@@ -11063,6 +11066,7 @@ class NPCoreChatDialog(QDialog):
             self.app._voice_feedback("⚠️ Посторонняя фраза. Команду не выполняю.",
                                      stage="error", log_chat=True)
             return
+        self.app.wake.last_user_phrase = text[:180]
         self.app._voice_feedback("📝 Распознано: «" + text[:170] +
                                  "»\n⏳ Определяю действие…", stage="processing", log_chat=True)
         self.edit.setPlainText(text)
@@ -13219,6 +13223,21 @@ class NicholasApp(QObject):
             pet.talk = ("talk", now, min(lifespan, 5.0))
         pet.update()
 
+    def show_last_voice_command(self) -> None:
+        wake = self.wake
+        phrase = str(getattr(wake, "last_user_phrase", "") or "").strip()
+        status = str(getattr(wake, "last_voice_feedback", "") or "").strip()
+        timestamp = float(getattr(wake, "last_voice_feedback_at", 0.0) or 0.0)
+        date_text = (dt.datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M:%S")
+                     if timestamp else "Пока нет данных")
+        russian_information(
+            None, "Николас · Последнее обращение",
+            "Последнее распознавание:\n" + (phrase or "Нет подтверждённой фразы") +
+            "\n\nПоследнее состояние:\n" + (status or "Нет данных") +
+            "\n\nОбновлено: " + date_text +
+            "\n\nПодробная переписка — в окне «Разговор с Николасом».",
+        )
+
     def _on_wake_acknowledged(self):
         if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
             return
@@ -13242,6 +13261,7 @@ class NicholasApp(QObject):
             return
         self.pet.release_wake_ack()
         self._wake_gesture_early = False
+        self.wake.last_user_phrase = str(getattr(self.wake, "last_recognized_phrase", "") or "")[:180]
         self._voice_feedback("⚠️ " + str(reason)[:180] +
                              ". Повтори: «Ник, открой блокнот».",
                              stage="error", log_chat=True)
@@ -13285,6 +13305,7 @@ class NicholasApp(QObject):
         self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
         recognized = str(phrase or "").strip()[:180]
+        self.wake.last_user_phrase = recognized
         self._npcore_chat.transcript.appendPlainText("\nТы (голос, локально): " +
                                                      (recognized or "Обращение не расшифровано"))
         if command:
@@ -13297,7 +13318,7 @@ class NicholasApp(QObject):
                                  stage="listening", duration=8.0)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
-            self._voice_feedback("✅ Голосовой макрос выполнен: " + command[:140],
+            self._voice_feedback("✅ Голосовой макрос принят: " + command[:140],
                                  stage="success", log_chat=True)
             self._npcore_chat._resume_voice()
             return
@@ -13659,6 +13680,7 @@ class NicholasApp(QObject):
         wake_action.toggled.connect(self._toggle_wake)
         wake_status = behavior.addAction("Статус: " + self.wake.status)
         wake_status.setEnabled(False)
+        behavior.addAction("Что я услышал в последний раз…", self.show_last_voice_command)
         sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
         sensitivity_group = QActionGroup(sensitivity_menu)
         for level, label in (("maximum", "Максимальная (тихий голос)"),
