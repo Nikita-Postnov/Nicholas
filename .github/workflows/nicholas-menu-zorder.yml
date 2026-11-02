@@ -6,12 +6,14 @@ on:
     paths:
       - Nicholas.py
       - tests/test_nicholas_menu_zorder.py
+      - tests/test_nicholas_window_layer.py
       - .github/workflows/nicholas-menu-zorder.yml
   pull_request:
     branches: [main]
     paths:
       - Nicholas.py
       - tests/test_nicholas_menu_zorder.py
+      - tests/test_nicholas_window_layer.py
       - .github/workflows/nicholas-menu-zorder.yml
 
 jobs:
@@ -31,6 +33,7 @@ jobs:
       - name: Verify menu priority, popup nesting and existing menu actions
         run: >-
           python -m unittest -v
+          tests.test_nicholas_window_layer
           tests.test_nicholas_menu_zorder
           tests.test_nicholas_menu_overlap
           tests.test_nicholas_menu_flyouts
