@@ -133,7 +133,10 @@ class VoiceFeedbackTests(unittest.TestCase):
         self.assertIn("self.rejected.emit(", wake_source)
         self.assertIn("self.wake.rejected.connect(self._on_wake_rejected)", app_source)
         self.assertIn("Что я услышал в последний раз", app_source)
-        self.assertIn("Распознано:", SOURCE.read_text(encoding="utf-8-sig"))
+        source = SOURCE.read_text(encoding="utf-8-sig")
+        self.assertIn("Распознано:", source)
+        self.assertIn("if self.rem.connected:\n            self._npcore_chat.begin_continuous_session()", source)
+        self.assertIn("or not self.app.rem.connected", source)
         self.assertNotIn("self.self._voice_feedback", app_source)
 
 
