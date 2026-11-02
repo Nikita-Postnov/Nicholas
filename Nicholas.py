@@ -198,6 +198,42 @@ def parse_choice_voice_command(text: str) -> tuple[str, str] | None:
     return action_map[match.group(1)], target
 
 
+def infer_choice_managed_intent(text: str) -> tuple[str, str] | None:
+    command = str(text or "").casefold().strip()
+    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\\s]+", "", command).strip()
+    command = re.sub(r"[.!?\\s]+$", "", command).strip()
+    match = re.fullmatch(r"(запусти|открой|останови|закрой|перезапусти)\\s+(.+)", command)
+    if match is None:
+        return None
+    target = re.sub(r"^(?:скрипт|приложение|программу)\\s+", "", match.group(2)).strip()
+    if not target or re.search(r"\\s+(?:и|затем|потом|а)\\s+", target):
+        return None
+    status = ROOT / "Data" / "Choice" / "control" / "status.json"
+    try:
+        data = json.loads(status.read_text(encoding="utf-8"))
+        if time.time() - float(data.get("ts", 0)) > 12:
+            return None
+        apps = data.get("apps", [])
+        matches = []
+        for app in apps:
+            if not isinstance(app, dict):
+                continue
+            name = str(app.get("name") or "").casefold()
+            stem = Path(str(app.get("path") or "")).stem.casefold()
+            aliases = {name, stem, stem.replace("_", " ").replace("-", " ")}
+            if "punto" in stem:
+                aliases.update(("punto", "пунто", "пунто лайк"))
+            if target in aliases and stem not in matches:
+                matches.append(stem)
+        if len(matches) != 1:
+            return None
+    except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
+        return None
+    verbs = {"запусти":"start", "открой":"start", "останови":"stop",
+             "закрой":"stop", "перезапусти":"restart"}
+    return verbs[match.group(1)], target
+
+
 def send_choice_voice_request(action: str, target: str = "") -> str:
     if action not in ("status", "start", "stop", "restart"):
         raise ValueError("Недопустимая команда Choice")
@@ -11280,6 +11316,8 @@ class NPCoreChatDialog(QDialog):
 
     def _handle_choice_voice_command(self, text: str, *, is_voice: bool = False) -> bool:
         parsed = parse_choice_voice_command(text)
+        if parsed is None:
+            parsed = infer_choice_managed_intent(text)
         if parsed is None:
             return False
         action, target = parsed
