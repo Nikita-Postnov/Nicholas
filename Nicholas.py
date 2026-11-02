@@ -3346,7 +3346,7 @@ DEFAULT_STATE = {
     "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
-    "opacity": 1.0, "hover_solid": False, "click_through": True, "transparency_mode": False,  # изначально полностью непрозрачный
+    "opacity": 1.0, "hover_solid": False, "click_through": True, "transparency_mode": False, "always_on_top": True,  # изначально полностью непрозрачный
     "inertia": True, "sound_effects": True,
     "user_name": "Никита", "chattiness": 1, "size": "M", "hide_fullscreen": True, "hidden": False,
     "x_frac": 0.82, "first_seen": "", "energy": 80.0, "mood": 65.0, "saved_at": 0.0,
@@ -4022,7 +4022,9 @@ class BubbleWin(QWidget):
     def __init__(self, pet: "Pet"):
         super().__init__(None, Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
-                         | Qt.WindowType.NoDropShadowWindowHint)
+                         | Qt.WindowType.NoDropShadowWindowHint
+                         | (Qt.WindowType.WindowStaysOnTopHint if pet.st.get("always_on_top", True)
+                            else Qt.WindowType(0)))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.pet = pet
@@ -4113,6 +4115,15 @@ class BubbleWin(QWidget):
 
     def _keep_behind_foreground(self) -> None:
         if not IS_WIN:
+            return
+        if self.pet.st.get("always_on_top", True):
+            try:
+                ctypes.windll.user32.SetWindowPos(
+                    int(self.winId()), -1, 0, 0, 0, 0,
+                    0x0001 | 0x0002 | 0x0010 | 0x0200,
+                )
+            except (OSError, ValueError, AttributeError, TypeError):
+                log.debug("Не удалось закрепить реплику над другими окнами", exc_info=True)
             return
         try:
             user32 = ctypes.windll.user32
@@ -4648,7 +4659,9 @@ class Pet(QWidget):
     BASE_W, BASE_H, FEET = 280, 380, 48     # FEET — запас под ступнями (ноги свисают с окна)
 
     def __init__(self, state: dict, probe: SysProbe):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(None, Qt.WindowType.FramelessWindowHint
+                         | (Qt.WindowType.WindowStaysOnTopHint if state.get("always_on_top", True)
+                            else Qt.WindowType(0))
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                          | Qt.WindowType.NoDropShadowWindowHint
                          | (Qt.WindowType.WindowTransparentForInput if state.get("click_through", True) else Qt.WindowType(0)))
@@ -4825,6 +4838,8 @@ class Pet(QWidget):
         self._place()
 
     def _keep_on_top(self) -> None:
+        if not self.st.get("always_on_top", True):
+            return
         tray_menu = getattr(getattr(self, "parent_app", None), "tray_menu", None)
         if (self.menu_open or (self.active_menu is not None and self.active_menu.isVisible())
                 or (tray_menu is not None and tray_menu.isVisible())):
@@ -12689,6 +12704,21 @@ class PersistentCheckMenuFilter(QObject):
                 return True
         return False
 
+
+class NicholasWindowLayerFilter(QObject):
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+
+    def eventFilter(self, widget, event):
+        if isinstance(widget, QDialog) and event.type() == QEvent.Type.Polish:
+            widget.setWindowFlag(
+                Qt.WindowType.WindowStaysOnTopHint,
+                bool(self.app.state.get("always_on_top", True)),
+            )
+        return False
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -12699,6 +12729,8 @@ class NicholasApp(QObject):
         self.probe = SysProbe()
         self.pet = Pet(self.state, self.probe)
         self.pet.parent_app = self
+        self._window_layer_filter = NicholasWindowLayerFilter(self)
+        QApplication.instance().installEventFilter(self._window_layer_filter)
         self._quitting = False
         self._github_update_busy = False
         self._persistent_menu_filter = PersistentCheckMenuFilter(self)
@@ -13188,7 +13220,8 @@ class NicholasApp(QObject):
 
     @staticmethod
     def _promote_context_menu(menu: QMenu) -> None:
-        if not IS_WIN or not menu.isVisible():
+        if (not IS_WIN or not menu.isVisible()
+                or not bool(menu.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)):
             return
         try:
             set_position = ctypes.windll.user32.SetWindowPos
@@ -13211,7 +13244,9 @@ class NicholasApp(QObject):
             if id(menu) in visited:
                 return
             visited.add(id(menu))
-            menu.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            menu.setWindowFlag(
+                Qt.WindowType.WindowStaysOnTopHint,
+                bool(self.state.get("always_on_top", True)))
             if not menu.property("_nicholas_topmost_menu_hook"):
                 menu.setProperty("_nicholas_topmost_menu_hook", True)
                 menu.aboutToShow.connect(
@@ -13310,6 +13345,11 @@ class NicholasApp(QObject):
         click_through.setChecked(bool(st.get("click_through", True)))
         click_through.setToolTip("Включено: клики проходят к окнам под Николасом; перемещение — Ctrl + левая кнопка. Выключено: Николас принимает клики мыши.")
         click_through.toggled.connect(self._toggle_click_through)
+        on_top = settings.addAction("Поверх всех окон (Николас и его окна)")
+        on_top.setCheckable(True)
+        on_top.setChecked(bool(st.get("always_on_top", True)))
+        on_top.setToolTip("Управляет персонажем, его репликами, диалогами и окнами NPCore.")
+        on_top.toggled.connect(self._toggle_always_on_top)
         size = settings.addMenu("Размер")
         g2 = QActionGroup(size)
         for key, name in (("S", "Маленький"), ("M", "Обычный"), ("L", "Большой")):
@@ -13657,6 +13697,24 @@ class NicholasApp(QObject):
         save_state(self.state)
         self.pet._refresh_look()
 
+    def _toggle_always_on_top(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self.state["always_on_top"] = enabled
+        save_state(self.state)
+        self._apply_window_layer(enabled)
+
+    def _apply_window_layer(self, enabled: bool) -> None:
+        for widget in QApplication.topLevelWidgets():
+            if widget is self.pet or widget is self.pet.bubble_win or isinstance(widget, QDialog):
+                visible = widget.isVisible()
+                widget.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+                if visible:
+                    widget.show()
+        if self.pet.isVisible() and enabled:
+            self.pet._keep_on_top()
+        if self.pet.bubble_win.isVisible():
+            self.pet.bubble_win._keep_behind_foreground()
+
     def _toggle_click_through(self, enabled: bool) -> None:
         enabled = bool(enabled)
         self.state["click_through"] = enabled
@@ -13669,7 +13727,9 @@ class NicholasApp(QObject):
         pet = self.pet
         was_visible = pet.isVisible()
         pet.hide()
-        flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        flags = (Qt.WindowType.FramelessWindowHint
+                 | (Qt.WindowType.WindowStaysOnTopHint if self.state.get("always_on_top", True)
+                    else Qt.WindowType(0))
                  | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                  | Qt.WindowType.NoDropShadowWindowHint)
         if enabled:
