@@ -172,16 +172,16 @@ DATA_DIR = Path(os.environ.get("NICHOLAS_DATA") or ROOT / "Data" / APP_NAME)
 # Системные команды не выполняются напрямую: Choice проверяет каждую цель по своему списку.
 def parse_choice_voice_command(text: str) -> tuple[str, str] | None:
     command = str(text or "").casefold().strip()
-    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\\s]+", "", command).strip()
-    command = re.sub(r"[.!?\\s]+$", "", command).strip()
+    command = re.sub(r"^(?:николас|никола|ник)[,.:!?\s]+", "", command).strip()
+    command = re.sub(r"[.!?\s]+$", "", command).strip()
     if re.fullmatch(
-        r"(?:что|какие)\\s+(?:сейчас\\s+)?(?:работает|запущено|приложения запущены|скрипты запущены)\\s+в\\s+(?:choice|чойс|чойсе)",
+        r"(?:что|какие)\s+(?:сейчас\s+)?(?:работает|запущено|приложения запущены|скрипты запущены)\s+в\s+(?:choice|чойс|чойсе)",
         command,
     ) or command in ("статус choice", "состояние choice", "проверь choice", "статус чойс", "состояние чойс"):
         return "status", ""
     match = re.fullmatch(
         r"(запусти|открой|включи|останови|закрой|выключи|перезапусти|перезапуск|"
-        r"проверь|статус|состояние)\\s+(.+?)\\s+(?:в|через)\\s+(?:choice|чойс|чойсе)",
+        r"проверь|статус|состояние)\s+(.+?)\s+(?:в|через)\s+(?:choice|чойс|чойсе)",
         command,
     )
     if match is None:
@@ -192,8 +192,8 @@ def parse_choice_voice_command(text: str) -> tuple[str, str] | None:
         "перезапусти": "restart", "перезапуск": "restart",
         "проверь": "status", "статус": "status", "состояние": "status",
     }
-    target = re.sub(r"^(?:скрипт|приложение|программу|программа)\\s+", "", match.group(2)).strip()
-    if not target or len(target) > 180 or re.search(r"\\s+(?:и|затем|потом)\\s+", target):
+    target = re.sub(r"^(?:скрипт|приложение|программу|программа)\s+", "", match.group(2)).strip()
+    if not target or len(target) > 180 or re.search(r"\s+(?:и|затем|потом)\s+", target):
         return None
     return action_map[match.group(1)], target
 
@@ -11291,13 +11291,13 @@ class NPCoreChatDialog(QDialog):
         except (OSError, ValueError, RuntimeError) as exc:
             result = str(exc)
             self.status.setText(result)
-            self.transcript.appendPlainText("\\nНиколас: " + result)
+            self.transcript.appendPlainText("\nНиколас: " + result)
             self.edit.clear()
             self._resume_voice()
             return True
         self.status.setText("Проверяю выполнение в Choice…")
-        self.transcript.appendPlainText("\\nТы" + (" (голос)" if is_voice else "") +
-                                        ": " + text + "\\nНиколас: Команда передана Choice.")
+        self.transcript.appendPlainText("\nТы" + (" (голос)" if is_voice else "") +
+                                        ": " + text + "\nНиколас: Команда передана Choice.")
         self.edit.clear()
 
         def poll_reply(attempt=0):
@@ -11305,14 +11305,14 @@ class NPCoreChatDialog(QDialog):
             if response is not None:
                 message = str(response.get("message") or "Choice ответил без подробностей")[:500]
                 self.status.setText(message)
-                self.transcript.appendPlainText("\\nНиколас: " + message)
+                self.transcript.appendPlainText("\nНиколас: " + message)
                 return
             if attempt < 10:
                 QTimer.singleShot(350, lambda: poll_reply(attempt + 1))
             else:
                 self.status.setText("Choice не подтвердил выполнение команды")
                 self.transcript.appendPlainText(
-                    "\\nНиколас: Choice не ответил. Проверь приложение и его состояние.")
+                    "\nНиколас: Choice не ответил. Проверь приложение и его состояние.")
         QTimer.singleShot(350, poll_reply)
         self._resume_voice()
         return True
