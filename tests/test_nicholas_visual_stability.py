@@ -76,12 +76,21 @@ class NicholasVisualBaselineTests(unittest.TestCase):
         self.assertIn("self._finish_hands(", pose_code)
 
     def test_bubble_setup_and_paint_are_unchanged(self):
-        for name in ("__init__", "paintEvent"):
-            with self.subTest(method=name):
-                self.assertEqual(
-                    ast.dump(method(self.stable, "BubbleWin", name), include_attributes=False),
-                    ast.dump(method(self.current, "BubbleWin", name), include_attributes=False),
-                )
+        baseline_init = method(self.stable, "BubbleWin", "__init__")
+        current_init = method(self.current, "BubbleWin", "__init__")
+        self.assertEqual(
+            ast.dump(ast.Module(body=baseline_init.body[1:], type_ignores=[]), include_attributes=False),
+            ast.dump(ast.Module(body=current_init.body[1:], type_ignores=[]), include_attributes=False),
+        )
+        window_flags = ast.unparse(current_init.body[0])
+        for required in ("FramelessWindowHint", "Tool", "WindowDoesNotAcceptFocus",
+                         "NoDropShadowWindowHint", "WindowStaysOnTopHint",
+                         "always_on_top"):
+            self.assertIn(required, window_flags)
+        self.assertEqual(
+            ast.dump(method(self.stable, "BubbleWin", "paintEvent"), include_attributes=False),
+            ast.dump(method(self.current, "BubbleWin", "paintEvent"), include_attributes=False),
+        )
 
 
 if __name__ == "__main__":
