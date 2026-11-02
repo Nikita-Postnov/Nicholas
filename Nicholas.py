@@ -4028,6 +4028,7 @@ class BubbleWin(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.pet = pet
+        self._last_layer_check_at = 0.0
         self.text, self.alpha, self.side = "", 0.0, "down"
         self.body = QRectF()
         self.tip = QPointF()
@@ -4111,9 +4112,17 @@ class BubbleWin(QWidget):
         if not self.isVisible():
             self.show()
             self._keep_behind_foreground()
+        elif IS_WIN and not self.pet.st.get("always_on_top", True):
+            # Независимое окно-реплика может снова оказаться впереди при
+            # пересоздании HWND или переключении пользователя между программами.
+            # При выключенном topmost синхронизируем Z-порядок и после показа.
+            now = time.monotonic()
+            if now - self._last_layer_check_at >= 0.4:
+                self._keep_behind_foreground()
         self.update()
 
     def _keep_behind_foreground(self) -> None:
+        self._last_layer_check_at = time.monotonic()
         if not IS_WIN:
             return
         if self.pet.st.get("always_on_top", True):
@@ -13710,6 +13719,26 @@ class NicholasApp(QObject):
                 widget.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
                 if visible:
                     widget.show()
+
+        # Qt.setWindowFlag не всегда снимает нативный WS_EX_TOPMOST у уже
+        # показанного HWND. После show() явно переводим оба отдельных окна
+        # Николаса в обычный Z-порядок Windows, не активируя их.
+        if IS_WIN and not enabled:
+            try:
+                set_pos = ctypes.windll.user32.SetWindowPos
+                set_pos.argtypes = (
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                )
+                set_pos.restype = ctypes.c_int
+                for widget in (self.pet, self.pet.bubble_win):
+                    if widget.isVisible():
+                        set_pos(ctypes.c_void_p(int(widget.winId())),
+                                ctypes.c_void_p(-2), 0, 0, 0, 0,
+                                0x0001 | 0x0002 | 0x0010 | 0x0200)
+            except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+                log.warning("Не удалось снять нативный topmost у окон Николаса", exc_info=True)
+
         if self.pet.isVisible() and enabled:
             self.pet._keep_on_top()
         if self.pet.bubble_win.isVisible():
