@@ -12704,6 +12704,21 @@ class PersistentCheckMenuFilter(QObject):
                 return True
         return False
 
+
+class NicholasWindowLayerFilter(QObject):
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+
+    def eventFilter(self, widget, event):
+        if isinstance(widget, QDialog) and event.type() == QEvent.Type.Polish:
+            widget.setWindowFlag(
+                Qt.WindowType.WindowStaysOnTopHint,
+                bool(self.app.state.get("always_on_top", True)),
+            )
+        return False
+
+
 class NicholasApp(QObject):
     github_update_checked = Signal(object, str)
 
@@ -12714,6 +12729,8 @@ class NicholasApp(QObject):
         self.probe = SysProbe()
         self.pet = Pet(self.state, self.probe)
         self.pet.parent_app = self
+        self._window_layer_filter = NicholasWindowLayerFilter(self)
+        QApplication.instance().installEventFilter(self._window_layer_filter)
         self._quitting = False
         self._github_update_busy = False
         self._persistent_menu_filter = PersistentCheckMenuFilter(self)
