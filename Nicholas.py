@@ -13603,6 +13603,7 @@ class NicholasApp(QObject):
         actions.addSeparator()
         actions.addAction("🖥  Управление Windows…", self.show_windows_commands)
         actions.addAction("🗂  Разрешённые программы…", self.show_allowed_programs)
+        actions.addAction("🎙  Что услышал Николас?…", self.show_last_voice_command)
         m.addSeparator()
         npcore = m.addMenu("NPCore")
         cap = npcore.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
