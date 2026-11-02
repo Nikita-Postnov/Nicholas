@@ -9231,6 +9231,8 @@ class NicholasWakeListener(QObject):
     installed = Signal(str)
     healthy = Signal()
     observed = Signal(bool)
+    rejected = Signal(str)
+    progress = Signal(str)
 
     def __init__(self, app):
         super().__init__(app)
@@ -9249,6 +9251,9 @@ class NicholasWakeListener(QObject):
         self.last_capture_at = 0.0
         self.last_wake_at = 0.0
         self.last_recognized_phrase = ""
+        self.last_user_phrase = ""
+        self.last_voice_feedback = "Голосовых команд ещё не было"
+        self.last_voice_feedback_at = 0.0
         self.last_audio_capture_ms = None
         self.last_vosk_finalize_ms = None
         self.last_window_action_ms = None
@@ -9338,9 +9343,10 @@ class NicholasWakeListener(QObject):
                 last_heard_phrase = ""
                 evidence = WakeWordEvidence()
                 self._last_wake_command_progress = ""
+                last_ui_progress_at = 0.0
 
                 def process_audio_chunk(pcm, rate):
-                    nonlocal recognizer, early_ack, last_heard_phrase
+                    nonlocal recognizer, early_ack, last_heard_phrase, last_ui_progress_at
                     if recognizer is None:
                         recognizer = KaldiRecognizer(model, rate)
                         recognizer.SetWords(True)
@@ -9378,6 +9384,9 @@ class NicholasWakeListener(QObject):
                     if progress_command and progress_command != self._last_wake_command_progress:
                         self._last_wake_command_progress = progress_command
                         self.last_wake_progress_at = time.monotonic()
+                        if self.last_wake_progress_at - last_ui_progress_at >= 0.55:
+                            last_ui_progress_at = self.last_wake_progress_at
+                            self.progress.emit(progress_command[:150])
                     return new_speech, nicholas_quick_local_phrase(phrase_now)
 
                 capture_started = time.perf_counter()
@@ -9395,6 +9404,8 @@ class NicholasWakeListener(QObject):
                 if stop.is_set():
                     break
                 if not wav or recognizer is None:
+                    if early_ack and not stop.is_set():
+                        self.rejected.emit("Речь закончилась, но звуковую команду определить не удалось")
                     continue
                 finalize_started = time.perf_counter()
                 final = json.loads(recognizer.FinalResult())
@@ -10817,6 +10828,7 @@ class NPCoreChatDialog(QDialog):
         self._voice_auto = False
         self._voice_request = False
         self._voice_action = False
+        self._chat_voice_feedback_pending = False
         self._voice_quick_pending = None
         self._record_pending = None
         self._pc_intent_pending = None
@@ -10887,7 +10899,8 @@ class NPCoreChatDialog(QDialog):
     def _conversation_tick(self, generation):
         if generation != self._conversation_generation or not self._conversation_until:
             return
-        if time.monotonic() >= self._conversation_until or not self.isVisible():
+        if (time.monotonic() >= self._conversation_until or not self.isVisible()
+                or not self.app.rem.connected):
             self.end_continuous_session()
             return
         talker = getattr(self.app, 'speech', None)
@@ -10980,6 +10993,8 @@ class NPCoreChatDialog(QDialog):
             self._voice_auto = False
             self.mic_button.setText("🎙 Говорить")
             self.status.setText("Для голосового разговора подключи Николаса к NPCore")
+            self.app._voice_feedback("⚠️ NPCore отключён. Локальную команду произнеси вместе с именем.",
+                                     stage="error")
             if self._conversation_until:
                 self.end_continuous_session()
             else:
@@ -11012,13 +11027,17 @@ class NPCoreChatDialog(QDialog):
         if problem:
             self._voice_auto = False
             self.status.setText("Ошибка микрофона: " + str(problem)[:220])
+            self.app._voice_feedback("❌ Ошибка микрофона: " + str(problem)[:160], stage="error")
             return
         if not wav:
             self._voice_auto = False
             self.status.setText("Речь не обнаружена. Нажми «Говорить» или введи текст.")
+            self.app._voice_feedback("⚠️ Микрофон не обнаружил речь. Повтори фразу.", stage="error")
             return
         self._voice_request = True
         self.status.setText("Распознаю речь через Whisper…")
+        self.app._voice_feedback("⏳ Запись получена. Распознаю речь через NPCore…",
+                                 stage="processing")
         self.app.companion.voice(wav)
 
     def _is_voice_transcription_artifact(self, text):
@@ -11036,17 +11055,27 @@ class NPCoreChatDialog(QDialog):
             return
         if err or not isinstance(data, dict) or not data.get("ok"):
             self._voice_auto = False
-            self.status.setText("Ошибка распознавания: " + (str(err[1]) if err else str((data or {}).get("error") or "нет ответа")))
+            problem = str(err[1]) if err else str((data or {}).get("error") or "нет ответа")
+            self.status.setText("Ошибка распознавания: " + problem)
+            self.app._voice_feedback("❌ Не удалось распознать речь: " + problem[:160],
+                                     stage="error", log_chat=True)
             return
         text = str(data.get("text") or "").strip()
         if not text:
             self._voice_auto = False
             self.status.setText("Речь не распознана. Попробуй ещё раз.")
+            self.app._voice_feedback("⚠️ Речь не распознана. Повтори фразу.",
+                                     stage="error", log_chat=True)
             return
         if self._is_voice_transcription_artifact(text):
             self._voice_auto = False
             self.status.setText("Распознана посторонняя фраза. Команда не отправлена.")
+            self.app._voice_feedback("⚠️ Посторонняя фраза. Команду не выполняю.",
+                                     stage="error", log_chat=True)
             return
+        self.app.wake.last_user_phrase = text[:180]
+        self.app._voice_feedback("📝 Распознано: «" + text[:170] +
+                                 "»\n⏳ Определяю действие…", stage="processing", log_chat=True)
         self.edit.setPlainText(text)
         if getattr(self, "_conversation_heard", lambda _: False)(text):
             return
@@ -11228,6 +11257,7 @@ class NPCoreChatDialog(QDialog):
                 message = "Не удалось сохранить запись: " + str(err[1])
             self.status.setText(message)
             self.transcript.appendPlainText("\nНиколас: " + message)
+            self.app._voice_feedback("❌ " + message[:210], stage="error")
             return
         rows = (data or {}).get("items") if isinstance(data, dict) else None
         items = [item for item in (rows or []) if isinstance(item, dict)]
@@ -11248,20 +11278,27 @@ class NPCoreChatDialog(QDialog):
                 message += "\nЧасть записей не создана: " + str(errors[0].get("error") or "ошибка")
             self.status.setText("Запись подтверждена сервером NPCore")
             self.transcript.appendPlainText("\nНиколас: " + message)
+            self.app._voice_feedback("✅ " + message[:250], stage="success")
             self._resume_voice()
         else:
             problem = str(errors[0].get("error") or "сервер не подтвердил создание") if errors else "сервер не вернул результат"
             self.status.setText("Не удалось записать: " + problem)
             self.transcript.appendPlainText("\nНиколас: Не удалось записать: " + problem)
+            self.app._voice_feedback("❌ Не удалось записать: " + problem[:200], stage="error")
 
     def voice_action_result(self, data, err):
         self._voice_action = False
         if not self.isVisible():
             return
         if err or not isinstance(data, dict) or not data.get("ok"):
-            self.status.setText("Команда не выполнена: " + (str(err[1]) if err else str((data or {}).get("error") or "сервер не подтвердил")))
+            reason = str(err[1]) if err else str((data or {}).get("error") or "сервер не подтвердил")
+            self.status.setText("Команда не выполнена: " + reason)
+            self.app._voice_feedback("❌ Команда не выполнена: " + reason[:170],
+                                     stage="error", log_chat=True)
             return
         self.status.setText("Команда подтверждена сервером NPCore")
+        self.app._voice_feedback("✅ Команда подтверждена NPCore",
+                                 stage="success", log_chat=True)
         self._resume_voice()
 
     def _resume_voice(self):
@@ -11330,9 +11367,12 @@ class NPCoreChatDialog(QDialog):
             result = str(exc)
             self.status.setText(result)
             self.transcript.appendPlainText("\nНиколас: " + result)
+            self.app._voice_feedback("❌ Choice: " + result, stage="error")
             self.edit.clear()
             self._resume_voice()
             return True
+        self.app._voice_feedback("⏳ Команда для Choice: " + action + " " + target,
+                                 stage="processing")
         self.status.setText("Проверяю выполнение в Choice…")
         self.transcript.appendPlainText("\nТы" + (" (голос)" if is_voice else "") +
                                         ": " + text + "\nНиколас: Команда передана Choice.")
@@ -11344,6 +11384,8 @@ class NPCoreChatDialog(QDialog):
                 message = str(response.get("message") or "Choice ответил без подробностей")[:500]
                 self.status.setText(message)
                 self.transcript.appendPlainText("\nНиколас: " + message)
+                self.app._voice_feedback(("✅ " if response.get("ok") else "❌ ") + message,
+                                         stage="success" if response.get("ok") else "error")
                 return
             if attempt < 10:
                 QTimer.singleShot(350, lambda: poll_reply(attempt + 1))
@@ -11351,6 +11393,8 @@ class NPCoreChatDialog(QDialog):
                 self.status.setText("Choice не подтвердил выполнение команды")
                 self.transcript.appendPlainText(
                     "\nНиколас: Choice не ответил. Проверь приложение и его состояние.")
+                self.app._voice_feedback("⚠️ Choice не ответил. Выполнение не подтверждено.",
+                                         stage="error")
         QTimer.singleShot(350, poll_reply)
         self._resume_voice()
         return True
@@ -11622,26 +11666,41 @@ class NPCoreChatDialog(QDialog):
         if self._voice_running:
             self.microphone.stop(cancel=True)
             self._voice_running = False
+        self._chat_voice_feedback_pending = bool(self._conversation_until)
         self.transcript.appendPlainText("\nТы: " + text)
         self.edit.clear()
         self.send.setEnabled(False)
         self.status.setText("Николас думает…")
+        if self._chat_voice_feedback_pending:
+            self.app._voice_feedback("⏳ Запрос передан NPCore. Жду ответа…",
+                                     stage="processing")
         self.app.companion.chat(text, list(self.history), self._task_focus)
         self.history.append({"role": "user", "content": text})
         self.history = self.history[-10:]
 
     def finished_answer(self, data, err):
         self.send.setEnabled(True)
+        voice_feedback = bool(self._chat_voice_feedback_pending)
+        self._chat_voice_feedback_pending = False
         if not self.isVisible():
             return
         if err:
             self.status.setText("Ошибка: " + err[1])
             self.transcript.appendPlainText("\nНиколас: Не удалось получить ответ сервера.")
+            if voice_feedback:
+                self.app._voice_feedback("❌ NPCore не ответил: " + str(err[1])[:160],
+                                         stage="error")
             return
         answer = str((data or {}).get("content") or "").strip()
         if not answer:
             self.status.setText("Пустой ответ ИИ")
+            if voice_feedback:
+                self.app._voice_feedback("⚠️ NPCore вернул пустой ответ.",
+                                         stage="error")
             return
+        if voice_feedback:
+            self.app._voice_feedback("✅ Ответ Николаса: " + format_nicholas_chat(answer)[:270],
+                                     stage="success", duration=14.0)
         self.transcript.appendPlainText("\nНиколас: " + format_nicholas_chat(answer))
         incoming_focus = data.get("focus") if isinstance(data, dict) else None
         self._task_focus = incoming_focus if (
@@ -12909,8 +12968,10 @@ class NicholasApp(QObject):
         self.wake = NicholasWakeListener(self)
         self._wake_gesture_early = False
         self.wake.acknowledged.connect(self._on_wake_acknowledged)
+        self.wake.progress.connect(self._on_wake_progress)
         self.wake.recording_finished.connect(self._on_wake_recording_finished)
         self.wake.observed.connect(self._on_wake_observed)
+        self.wake.rejected.connect(self._on_wake_rejected)
         self.wake.detected.connect(self._on_wake_detected)
         self.wake.notice.connect(self._on_wake_error)
         self._wake_timer = QTimer(self)
@@ -13160,6 +13221,51 @@ class NicholasApp(QObject):
         if answer == QMessageBox.StandardButton.Yes:
             self.wake.start_install()
 
+    def _voice_feedback(self, message: str, *, stage: str = "status",
+                        log_chat: bool = False, duration: float = 0.0,
+                        record_history: bool = True) -> None:
+        """Видимое состояние голосового диалога, даже если TTS отключена."""
+        message = str(message or "").strip()[:360]
+        if not message:
+            return
+        wake = getattr(self, "wake", None)
+        if wake is not None:
+            wake.last_voice_feedback = message
+            wake.last_voice_feedback_at = time.time()
+            wake.set_status(message.replace("\n", " ")[:160])
+        chat = getattr(self, "_npcore_chat", None)
+        if chat is not None and chat.isVisible():
+            chat.status.setText(message)
+            if log_chat:
+                chat.transcript.appendPlainText("\nНиколас: " + message)
+        pet = getattr(self, "pet", None)
+        if pet is None or not pet.isVisible() or pet._notice_live():
+            return
+        now = time.monotonic()
+        lifespan = duration or (5.0 if stage in ("listening", "processing") else 10.0)
+        lifespan = max(lifespan, speech_duration(message, pet.st.get("speech", "normal")))
+        pet.bubble = (message, now, lifespan)
+        if record_history:
+            pet.said.append((dt.datetime.now().strftime("%H:%M"), message.replace("\n", " ")))
+        if stage not in ("listening",):
+            pet.talk = ("talk", now, min(lifespan, 5.0))
+        pet.update()
+
+    def show_last_voice_command(self) -> None:
+        wake = self.wake
+        phrase = str(getattr(wake, "last_user_phrase", "") or "").strip()
+        status = str(getattr(wake, "last_voice_feedback", "") or "").strip()
+        timestamp = float(getattr(wake, "last_voice_feedback_at", 0.0) or 0.0)
+        date_text = (dt.datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M:%S")
+                     if timestamp else "Пока нет данных")
+        russian_information(
+            None, "Николас · Последнее обращение",
+            "Последнее распознавание:\n" + (phrase or "Нет подтверждённой фразы") +
+            "\n\nПоследнее состояние:\n" + (status or "Нет данных") +
+            "\n\nОбновлено: " + date_text +
+            "\n\nПодробная переписка — в окне «Разговор с Николасом».",
+        )
+
     def _on_wake_acknowledged(self):
         if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
             return
@@ -13169,15 +13275,38 @@ class NicholasApp(QObject):
             self.wake.last_wake_progress_at = time.monotonic()
             self.pet.start("wake_ack", 2.4)
             self.pet.update()
+            self._voice_feedback("🎙 Слышу обращение. Говори команду до конца фразы.",
+                                 stage="listening")
+
+    def _on_wake_progress(self, text: str) -> None:
+        if not self._wake_gesture_early or self._quitting or self.wake.paused:
+            return
+        heard = str(text or "").strip()[:150]
+        if heard:
+            self._voice_feedback("🎙 Слышу: «" + heard + "»\nПродолжай говорить…",
+                                 stage="listening", record_history=False)
 
     def _on_wake_recording_finished(self):
         if self._wake_gesture_early:
             self.pet.release_wake_ack()
+            self._voice_feedback("⏳ Закончил слушать. Распознаю сказанное…",
+                                 stage="processing")
+
+    def _on_wake_rejected(self, reason: str):
+        if not self._wake_gesture_early:
+            return
+        self.pet.release_wake_ack()
+        self._wake_gesture_early = False
+        self.wake.last_user_phrase = str(getattr(self.wake, "last_recognized_phrase", "") or "")[:180]
+        self._voice_feedback("⚠️ " + str(reason)[:180] +
+                             ". Повтори: «Ник, открой блокнот».",
+                             stage="error", log_chat=True)
 
     def _on_wake_observed(self, heard_name):
-        if not heard_name:
-            self.pet.release_wake_ack()
-            self._wake_gesture_early = False
+        if not heard_name and self._wake_gesture_early:
+            phrase = str(getattr(self.wake, "last_recognized_phrase", "") or "").strip()
+            detail = ("Распознал: «" + phrase[:120] + "». " if phrase and phrase != "(речь не распознана)" else "")
+            self._on_wake_rejected(detail + "Не удалось уверенно подтвердить обращение по имени")
 
     def _on_wake_error(self, message):
         self.pet.release_wake_ack()
@@ -13190,6 +13319,8 @@ class NicholasApp(QObject):
         delay = min(300, 15 * 2 ** min(max(self.wake._fails - 1, 0), 5))
         self.wake._retry_at = time.monotonic() + delay
         self.wake.set_status(f"Микрофон временно недоступен. Повторная попытка через {delay} с.")
+        self._voice_feedback(f"⚠️ Ошибка микрофона. Повторная попытка через {delay} с.",
+                             stage="error")
         QTimer.singleShot(delay * 1000, self.wake.refresh)
 
     def _on_wake_detected(self, wav, phrase):
@@ -13207,22 +13338,38 @@ class NicholasApp(QObject):
             pet.release_wake_ack()
         self._wake_gesture_early = False
         self.open_npcore_chat()
-        self._npcore_chat.begin_continuous_session()
-        self._npcore_chat.status.setText("🎙 Николас услышал обращение. Обрабатываю команду…")
+        if self.rem.connected:
+            self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
+        recognized = str(phrase or "").strip()[:180]
+        self.wake.last_user_phrase = recognized
+        self._npcore_chat.transcript.appendPlainText("\nТы (голос, локально): " +
+                                                     (recognized or "Обращение не расшифровано"))
+        if command:
+            self._voice_feedback("📝 Услышал: «" + recognized +
+                                 "»\n⏳ Проверяю команду…",
+                                 stage="processing", duration=8.0)
+        else:
+            self._voice_feedback("🎙 Услышал обращение «" + (recognized or "Ник") +
+                                 "», но самой команды пока нет. Говори, что сделать.",
+                                 stage="listening", duration=8.0)
         macro_runner = getattr(self, "_run_voice_macro", None)
         if command and callable(macro_runner) and macro_runner(command):
+            self._voice_feedback("✅ Голосовой макрос принят: " + command[:140],
+                                 stage="success", log_chat=True)
             self._npcore_chat._resume_voice()
+            return
+        if command and self._npcore_chat._handle_choice_voice_command(command, is_voice=True):
             return
         action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
             try:
                 result = execute_windows_pc_command(action)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-                self.pet.say("status", force=True,
-                             report="Не удалось выполнить команду: " + str(exc)[:120])
+                self._voice_feedback("❌ Не удалось выполнить команду: " + str(exc)[:120],
+                                         stage="error", log_chat=True)
             else:
-                self.pet.say("status", force=True, report=result)
+                self._voice_feedback("✅ " + result, stage="success", log_chat=True)
                 self._focus_builtin_after_launch(action)
             finally:
                 self._npcore_chat._resume_voice()
@@ -13256,7 +13403,7 @@ class NicholasApp(QObject):
                     "Не удалось запустить программу: " + str(exc)[:200])
             try:
                 if pet is not None:
-                    pet.say("status", force=True, report=message)
+                    self._voice_feedback(message, stage="success", log_chat=True)
             finally:
                 self._npcore_chat._resume_voice()
             return
@@ -13265,30 +13412,30 @@ class NicholasApp(QObject):
             if named is not None:
                 outcome = execute_named_window_action(
                     named[0], named[1], entries,
-                    on_verified=(lambda message: pet.say("status", force=True, report=message)
+                    on_verified=(lambda message: self._voice_feedback(message, stage="success", log_chat=True)
                                  if pet is not None else None)
                     if named[0] == "window_close" else None)
                 if pet is not None:
-                    pet.say("status", force=True, report=outcome)
+                    self._voice_feedback(outcome, stage="success", log_chat=True)
                 self._npcore_chat._resume_voice()
                 return
             close_started = time.perf_counter()
             close_result = close_visible_window_command(
                 command, entries,
-                on_verified=(lambda message: pet.say("status", force=True, report=message)
+                on_verified=(lambda message: self._voice_feedback(message, stage="success", log_chat=True)
                              if pet is not None else None))
             if close_result is not None:
                 self.wake.last_window_action_ms = round(
                     (time.perf_counter() - close_started) * 1000
                 )
                 if pet is not None:
-                    pet.say("status", force=True, report=close_result)
+                    self._voice_feedback(close_result, stage="success", log_chat=True)
                 self._npcore_chat._resume_voice()
                 return
             focus_result = focus_visible_window_command(command, entries)
             if focus_result is not None:
                 if pet is not None:
-                    pet.say("status", force=True, report=focus_result)
+                    self._voice_feedback(focus_result, stage="success", log_chat=True)
                 self._npcore_chat._resume_voice()
                 return
         dlg = self._npcore_chat
@@ -13301,14 +13448,25 @@ class NicholasApp(QObject):
         if command and dlg._handle_pc_command(command, is_voice=True):
             return
         if not command:
+            if not self.rem.connected:
+                self._voice_feedback(
+                    "⚠️ NPCore отключён. Скажи локальную команду вместе с именем: "
+                    "«Ник, открой блокнот».",
+                    stage="error", log_chat=True)
+                dlg.end_continuous_session()
+                return
             dlg.activate_voice_after_wake()
             return
         if not self.rem.connected:
-            dlg.status.setText("🎙 Слышу тебя, но NPCore сейчас не подключён. Локальные команды доступны.")
+            self._voice_feedback(
+                "⚠️ Услышал: «" + command[:150] +
+                "», но не нашёл подходящей локальной команды, а NPCore не подключён.",
+                stage="error", log_chat=True)
             self._npcore_chat._resume_voice()
             return
         if not wav:
-            dlg.status.setText("🎙 Услышал «Николас», но не смог выделить команду. Повтори обращение.")
+            self._voice_feedback("⚠️ Услышал обращение, но команду не удалось выделить. Повтори фразу.",
+                                 stage="error", log_chat=True)
             self._npcore_chat._resume_voice()
             return
         dlg._voice_request = True
@@ -13447,6 +13605,7 @@ class NicholasApp(QObject):
         actions.addSeparator()
         actions.addAction("🖥  Управление Windows…", self.show_windows_commands)
         actions.addAction("🗂  Разрешённые программы…", self.show_allowed_programs)
+        actions.addAction("🎙  Что услышал Николас?…", self.show_last_voice_command)
         m.addSeparator()
         npcore = m.addMenu("NPCore")
         cap = npcore.addAction(f"📝  Записать в NPCore…\t{HOTKEY_TEXT}" if self.hotkey and self.hotkey.ok
@@ -13561,6 +13720,7 @@ class NicholasApp(QObject):
         wake_action.toggled.connect(self._toggle_wake)
         wake_status = behavior.addAction("Статус: " + self.wake.status)
         wake_status.setEnabled(False)
+        behavior.addAction("Что я услышал в последний раз…", self.show_last_voice_command)
         sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
         sensitivity_group = QActionGroup(sensitivity_menu)
         for level, label in (("maximum", "Максимальная (тихий голос)"),
