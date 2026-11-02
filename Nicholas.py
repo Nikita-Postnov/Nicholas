@@ -4825,7 +4825,11 @@ class Pet(QWidget):
         self._place()
 
     def _keep_on_top(self) -> None:
-        if IS_WIN and self.isVisible() and not self.menu_open:
+        tray_menu = getattr(getattr(self, "parent_app", None), "tray_menu", None)
+        if (self.menu_open or (self.active_menu is not None and self.active_menu.isVisible())
+                or (tray_menu is not None and tray_menu.isVisible())):
+            return
+        if IS_WIN and self.isVisible():
             for w in (self, self.bubble_win):
                 if w.isVisible():
                     try:   # HWND_TOPMOST, без активации и перемещения
@@ -13182,6 +13186,46 @@ class NicholasApp(QObject):
 
         fit(root)
 
+    @staticmethod
+    def _promote_context_menu(menu: QMenu) -> None:
+        if not IS_WIN or not menu.isVisible():
+            return
+        try:
+            set_position = ctypes.windll.user32.SetWindowPos
+            set_position.argtypes = (
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+            )
+            set_position.restype = ctypes.c_int
+            set_position(
+                ctypes.c_void_p(int(menu.winId())), ctypes.c_void_p(-1),
+                0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200,
+            )
+        except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+            log.debug("Не удалось установить контекстное меню поверх персонажа", exc_info=True)
+
+    def _prepare_context_menu_layer(self, root: QMenu) -> None:
+        visited = set()
+
+        def visit(menu: QMenu) -> None:
+            if id(menu) in visited:
+                return
+            visited.add(id(menu))
+            menu.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            if not menu.property("_nicholas_topmost_menu_hook"):
+                menu.setProperty("_nicholas_topmost_menu_hook", True)
+                menu.aboutToShow.connect(
+                    lambda current=menu: QTimer.singleShot(
+                        0, lambda: self._promote_context_menu(current)
+                    )
+                )
+            for action in menu.actions():
+                child = action.menu()
+                if child is not None:
+                    visit(child)
+
+        visit(root)
+
     def build_menu(self, m: QMenu | None = None) -> QMenu:
         pet, st = self.pet, self.state
         if m is None:
@@ -13461,6 +13505,7 @@ class NicholasApp(QObject):
         m.addSeparator()
         m.addAction("Выход", self.quit_animated)
         self._fit_menu_widths(m)
+        self._prepare_context_menu_layer(m)
         self._install_persistent_menu_filter(m)
         return m
 
