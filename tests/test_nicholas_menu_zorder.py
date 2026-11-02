@@ -86,7 +86,7 @@ class MenuLayerTests(unittest.TestCase):
         second = FakeMenu(third)
         root = FakeMenu(second)
         promoted = []
-        app = types.SimpleNamespace(_promote_context_menu=promoted.append)
+        app = types.SimpleNamespace(_promote_context_menu=promoted.append, state={"always_on_top": True})
 
         self.prepare(app, root)
 
@@ -103,7 +103,7 @@ class MenuLayerTests(unittest.TestCase):
 
     def test_rebuilding_tray_menu_does_not_duplicate_popup_hooks(self):
         root = FakeMenu(FakeMenu())
-        app = types.SimpleNamespace(_promote_context_menu=lambda menu: None)
+        app = types.SimpleNamespace(_promote_context_menu=lambda menu: None, state={"always_on_top": True})
 
         self.prepare(app, root)
         self.prepare(app, root)
@@ -113,14 +113,14 @@ class MenuLayerTests(unittest.TestCase):
         context = FakeMenu()
         tray = FakeMenu()
         tray.visible = True
-        pet = types.SimpleNamespace(
+        pet = types.SimpleNamespace(st={"always_on_top": True}, 
             menu_open=False, active_menu=context, parent_app=types.SimpleNamespace(tray_menu=tray))
         self.keep_topmost(pet)
 
     def test_character_is_not_restacked_over_own_context_menu(self):
         context = FakeMenu()
         context.visible = True
-        pet = types.SimpleNamespace(
+        pet = types.SimpleNamespace(st={"always_on_top": True}, 
             menu_open=True, active_menu=context, parent_app=types.SimpleNamespace(tray_menu=None))
         self.keep_topmost(pet)
 
