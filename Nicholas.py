@@ -13341,6 +13341,8 @@ class NicholasApp(QObject):
                                  stage="success", log_chat=True)
             self._npcore_chat._resume_voice()
             return
+        if command and self._npcore_chat._handle_choice_voice_command(command, is_voice=True):
+            return
         action = parse_windows_pc_command(command, self.state.get("voice_aliases", {})) if command else None
         if action in WINDOWS_PC_TITLES and action not in WINDOWS_PC_CONFIRM:
             try:
