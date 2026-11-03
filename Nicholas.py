@@ -3448,7 +3448,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 
 DEFAULT_STATE = {
     "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
-    "weather_last": None, "hotkey": True, "wake_by_name": True, "mic_sensitivity": "normal", "capture_queue": [],
+    "weather_last": None, "hotkey": True, "wake_by_name": True, "voice_control_enabled": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
     "opacity": 1.0, "hover_solid": False, "click_through": True, "transparency_mode": False, "always_on_top": True,  # изначально полностью непрозрачный
@@ -9308,14 +9308,23 @@ class NicholasWakeListener(QObject):
         self.stop()
 
     def resume(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self.pause()
+            self.set_status("Голосовое управление выключено")
+            return
         self.paused = False
         QTimer.singleShot(50, self.refresh)
 
     def refresh(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self.stop()
+            self.set_status("Голосовое управление выключено")
+            return
         chat = self.app._npcore_chat
         chat_recording = (chat is not None and chat.isVisible()
                           and (chat._voice_auto or chat._voice_running))
         if (self.app._quitting or self.paused or
+                not self.app.state.get("voice_control_enabled", True) or
                 not self.app.state.get("wake_by_name", True) or chat_recording):
             self.stop()
             if not self.app.state.get("wake_by_name", True):
@@ -9344,6 +9353,8 @@ class NicholasWakeListener(QObject):
         self.worker.start()
 
     def _listen(self, stop):
+        if stop.is_set() or not self.app.state.get("voice_control_enabled", True):
+            return
         try:
             vendor = str(NICHOLAS_VOICE_DIR / "vendor")
             if vendor not in sys.path:
@@ -9354,7 +9365,7 @@ class NicholasWakeListener(QObject):
             if model is None:
                 model = Model(str(NICHOLAS_VOICE_DIR / NICHOLAS_VOSK_MODEL))
                 self._model = model
-            while not stop.is_set():
+            while not stop.is_set() and self.app.state.get("voice_control_enabled", True):
                 recognizer = None
                 segments = []
                 words = []
@@ -9479,9 +9490,10 @@ class NicholasWakeListener(QObject):
         else:
             self._reset_failures()
             self.set_status("Модель установлена")
-            self.resume()
-            russian_information(None, "Николас · активация по имени",
-                                    "Локальное распознавание готово. Можно сказать «Николас, ...» или «Ник, ...».")
+            if self.app.state.get("voice_control_enabled", True):
+                self.resume()
+                russian_information(None, "Николас · активация по имени",
+                                        "Локальное распознавание готово. Можно сказать «Николас, ...» или «Ник, ...».")
 
 
 
@@ -10905,10 +10917,16 @@ class NPCoreChatDialog(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self._voice_auto = False
+        enabled = bool(self.app.state.get("voice_control_enabled", True))
+        self.mic_button.setEnabled(enabled)
         self.mic_button.setText("🎙 Говорить")
-        self.status.setText("Голосовая запись не запущена. Нажми «Говорить».")
+        self.status.setText(
+            "Голосовое управление выключено. Можно печатать." if not enabled
+            else "Голосовая запись не запущена. Нажми «Говорить».")
 
     def begin_continuous_session(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            return
         self._conversation_generation += 1
         self._conversation_until = time.monotonic() + 30.0
         self._wake_visible_session = True
@@ -10917,6 +10935,9 @@ class NPCoreChatDialog(QDialog):
 
     def _conversation_tick(self, generation):
         if generation != self._conversation_generation or not self._conversation_until:
+            return
+        if not self.app.state.get("voice_control_enabled", True):
+            self.end_continuous_session()
             return
         if (time.monotonic() >= self._conversation_until or not self.isVisible()
                 or not self.app.rem.connected):
@@ -10959,7 +10980,7 @@ class NPCoreChatDialog(QDialog):
         return False
 
     def activate_voice_after_wake(self):
-        if not self.isVisible():
+        if not self.isVisible() or not self.app.state.get("voice_control_enabled", True):
             return
         self._voice_auto = True
         QTimer.singleShot(0, self._start_voice)
@@ -10985,6 +11006,11 @@ class NPCoreChatDialog(QDialog):
         super().closeEvent(event)
 
     def toggle_voice(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self._voice_auto = False
+            self.mic_button.setEnabled(False)
+            self.status.setText("Голосовое управление выключено в настройках Николаса.")
+            return
         if self._voice_auto:
             if self._conversation_until:
                 self.end_continuous_session()
@@ -11001,6 +11027,11 @@ class NPCoreChatDialog(QDialog):
             self._start_voice()
 
     def _start_voice(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self._voice_auto = False
+            self.mic_button.setEnabled(False)
+            self.status.setText("Голосовое управление выключено. Можно печатать.")
+            return
         talker = getattr(self.app, "speech", None)
         if (not self.isVisible() or not self._voice_auto
                 or getattr(talker, 'active', False)
@@ -11036,6 +11067,11 @@ class NPCoreChatDialog(QDialog):
     def _voice_captured(self, serial, wav, problem):
         if serial != self.microphone.serial:
             return
+        if not self.app.state.get("voice_control_enabled", True):
+            self._voice_running = False
+            self._voice_auto = False
+            self.mic_button.setEnabled(False)
+            return
         self._voice_running = False
         self._voice_auto = False
         self.mic_button.setText("🎙 Говорить")
@@ -11070,6 +11106,8 @@ class NPCoreChatDialog(QDialog):
 
     def voice_result(self, data, err):
         self._voice_request = False
+        if not self.app.state.get("voice_control_enabled", True):
+            return
         if not self.isVisible():
             return
         if err or not isinstance(data, dict) or not data.get("ok"):
@@ -12250,7 +12288,9 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
     recent = (f"{int(now - last_ok)} с назад"
               if type(last_ok) in (int, float) and 0 < last_ok <= now
               else "Нет успешного ответа в текущем сеансе")
-    if not app.state.get("wake_by_name", False):
+    if not app.state.get("voice_control_enabled", True):
+        voice = "Голосовое управление отключено (микрофон не используется)"
+    elif not app.state.get("wake_by_name", False):
         voice = "Отключена пользователем"
     elif app.wake.installing:
         voice = "Установка модели"
@@ -12370,6 +12410,7 @@ class NicholasDiagnosticsDialog(QDialog):
         self.network_button.clicked.connect(self.check_network)
         actions.addWidget(self.network_button)
         self.mic_button = QPushButton("Проверить микрофон")
+        self.mic_button.setEnabled(bool(self.app.state.get("voice_control_enabled", True)))
         self.mic_button.clicked.connect(self.check_microphone)
         actions.addWidget(self.mic_button)
         refresh = QPushButton("Обновить")
@@ -12423,7 +12464,8 @@ class NicholasDiagnosticsDialog(QDialog):
             self._resume_wake_after_mic_probe = False
             self.app.wake.resume()
         button = self.network_button if name == "Проверка NPCore" else self.mic_button
-        button.setEnabled(True)
+        button.setEnabled(name != "Проверка микрофона" or
+                          bool(self.app.state.get("voice_control_enabled", True)))
         self.refresh_report()
 
     def check_network(self):
@@ -12450,6 +12492,10 @@ class NicholasDiagnosticsDialog(QDialog):
         self._start_probe("Проверка NPCore", probe)
 
     def check_microphone(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self._probe_messages["Проверка микрофона"] = "Голосовое управление выключено. Микрофон не открывался."
+            self.refresh_report()
+            return
         if "Проверка микрофона" in self._probe_busy:
             return
         if not IS_WIN:
@@ -13019,7 +13065,8 @@ class NicholasApp(QObject):
             self.pet._keep_on_top()
 
     def _prompt_wake_setup(self):
-        if (not IS_WIN or not self.state.get("wake_by_name", True)
+        if (not IS_WIN or not self.state.get("voice_control_enabled", True)
+                or not self.state.get("wake_by_name", True)
                 or wake_assets_present() or self.state.get("wake_setup_prompted", False)):
             return
         self.state["wake_setup_prompted"] = True
@@ -13037,7 +13084,37 @@ class NicholasApp(QObject):
         if answer == QMessageBox.StandardButton.Yes:
             self.wake.start_install()
 
+    def _toggle_voice_control(self, enabled: bool):
+        enabled = bool(enabled)
+        self.state["voice_control_enabled"] = enabled
+        save_state(self.state)
+        chat = getattr(self, "_npcore_chat", None)
+        if not enabled:
+            self.wake.pause()
+            self.wake.set_status("Голосовое управление выключено")
+            if getattr(self, "_wake_gesture_early", False):
+                self.pet.release_wake_ack()
+                self._wake_gesture_early = False
+            if chat is not None:
+                if getattr(chat, "_conversation_until", 0.0):
+                    chat.end_continuous_session()
+                chat._voice_auto = False
+                chat.microphone.stop(cancel=True)
+                chat._voice_running = False
+                chat.mic_button.setEnabled(False)
+                chat.mic_button.setText("🎙 Говорить")
+                chat.status.setText("Голосовое управление выключено. Можно печатать.")
+        else:
+            if chat is not None:
+                chat.mic_button.setEnabled(True)
+                if chat.isVisible():
+                    chat.status.setText("Голосовое управление включено. Можно говорить или печатать.")
+            self.wake._reset_failures()
+            self.wake.resume()
+
     def _toggle_wake(self, enabled: bool):
+        if not self.state.get("voice_control_enabled", True):
+            return
         self.state["wake_by_name"] = bool(enabled)
         save_state(self.state)
         if enabled:
@@ -13225,6 +13302,10 @@ class NicholasApp(QObject):
             self._set("voice_aliases", {})
 
     def _install_wake(self):
+        if not self.state.get("voice_control_enabled", True):
+            russian_information(None, "Николас · голос",
+                                "Голосовое управление выключено. Сначала включи его в настройках.")
+            return
         if self.wake.installing:
             return
         if wake_assets_present():
@@ -13286,7 +13367,9 @@ class NicholasApp(QObject):
         )
 
     def _on_wake_acknowledged(self):
-        if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
+        if (self._quitting or self.wake.paused
+                or not self.state.get("voice_control_enabled", True)
+                or not self.state.get("wake_by_name", True)):
             return
         if not self._wake_gesture_early:
             self._wake_gesture_early = True
@@ -13298,7 +13381,8 @@ class NicholasApp(QObject):
                                  stage="listening")
 
     def _on_wake_progress(self, text: str) -> None:
-        if not self._wake_gesture_early or self._quitting or self.wake.paused:
+        if (not self._wake_gesture_early or self._quitting or self.wake.paused
+                or not self.state.get("voice_control_enabled", True)):
             return
         heard = str(text or "").strip()[:150]
         if heard:
@@ -13330,7 +13414,9 @@ class NicholasApp(QObject):
     def _on_wake_error(self, message):
         self.pet.release_wake_ack()
         self._wake_gesture_early = False
-        if self._quitting or self.wake.paused or not self.state.get("wake_by_name", True):
+        if (self._quitting or self.wake.paused
+                or not self.state.get("voice_control_enabled", True)
+                or not self.state.get("wake_by_name", True)):
             return
         self.wake._fails += 1
         self.wake.set_status(message)
@@ -13343,7 +13429,8 @@ class NicholasApp(QObject):
         QTimer.singleShot(delay * 1000, self.wake.refresh)
 
     def _on_wake_detected(self, wav, phrase):
-        if self._quitting or not self.state.get("wake_by_name", True):
+        if (self._quitting or not self.state.get("voice_control_enabled", True)
+                or not self.state.get("wake_by_name", True)):
             return
         self.wake._reset_failures()
         self.wake.pause()
@@ -13733,14 +13820,21 @@ class NicholasApp(QObject):
         night.setChecked(bool(st.get("night_mode", True)))
         night.toggled.connect(lambda v: self._set("night_mode", v))
         behavior = settings.addMenu("Поведение")
+        voice_control_action = behavior.addAction("🎙 Голосовое управление (микрофон)")
+        voice_control_action.setCheckable(True)
+        voice_control_action.setChecked(bool(st.get("voice_control_enabled", True)))
+        voice_control_action.setToolTip("Выключено: Николас не открывает микрофон и не запускает распознавание речи. Текстовые команды работают.")
+        voice_control_action.toggled.connect(self._toggle_voice_control)
         wake_action = behavior.addAction("🎙 Активация по имени «Николас» / «Ник»")
         wake_action.setCheckable(True)
         wake_action.setChecked(bool(st.get("wake_by_name", True)))
+        wake_action.setEnabled(bool(st.get("voice_control_enabled", True)))
         wake_action.toggled.connect(self._toggle_wake)
         wake_status = behavior.addAction("Статус: " + self.wake.status)
         wake_status.setEnabled(False)
         behavior.addAction("Что я услышал в последний раз…", self.show_last_voice_command)
         sensitivity_menu = behavior.addMenu("Чувствительность микрофона")
+        sensitivity_menu.setEnabled(bool(st.get("voice_control_enabled", True)))
         sensitivity_group = QActionGroup(sensitivity_menu)
         for level, label in (("maximum", "Максимальная (тихий голос)"),
                              ("high", "Высокая"), ("normal", "Обычная"), ("low", "Низкая")):
