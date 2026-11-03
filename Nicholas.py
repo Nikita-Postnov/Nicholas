@@ -4125,7 +4125,9 @@ class BubbleWin(QWidget):
     TAIL = 11.0
 
     def __init__(self, pet: "Pet"):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint
+        #НП: Окно реплики остаётся отдельным Qt.Tool, но его нативный owner — Николас.
+        #НП: Без owner Windows может держать независимый HWND над чужим foreground.
+        super().__init__(pet, Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
                          | Qt.WindowType.NoDropShadowWindowHint
                          | (Qt.WindowType.WindowStaysOnTopHint if pet.st.get("always_on_top", True)
@@ -14079,6 +14081,10 @@ class NicholasApp(QObject):
         if was_visible:
             pet.show()
             pet._keep_on_top()
+            #НП: После пересоздания HWND при переключении кликов сохраняем
+            #НП: обычный Z-порядок реплики, если режим «Поверх всех окон» отключён.
+            if pet.bubble_win.isVisible():
+                pet.bubble_win._keep_behind_foreground()
         if IS_WIN:
             QTimer.singleShot(100, lambda: self._sync_click_through_native(enabled))
 
