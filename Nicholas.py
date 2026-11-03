@@ -9006,7 +9006,7 @@ def nicholas_repeated_nick_verified(phrase: str, words) -> bool:
     first, second, action = recognized
     if first[0] != "ник" or second[0] != "ник":
         return False
-    if first[1] < 0.85 or second[1] < 0.85 or action[1] < 0.85:
+    if first[1] < 0.85 or second[1] < 0.85:
         return False
     if not (0.14 <= first[3] - first[2] <= 1.8
             and 0.14 <= second[3] - second[2] <= 1.8
