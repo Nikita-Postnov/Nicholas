@@ -50,16 +50,16 @@ class RepeatedNickConfidenceTests(unittest.TestCase):
 
     def test_low_confidence_second_name_is_rejected(self):
         phrase = "ник ник найди про питона"
-        words = self.words(("ник", 0.95), ("ник", 0.61), ("найди", 0.99))
+        words = self.words(("ник", 0.90), ("ник", 0.61), ("найди", 0.99))
         self.assertFalse(self.wake["verified_nicholas_wake"](phrase, words))
 
     def test_incorrect_first_action_is_rejected(self):
         phrase = "ник ник найди про питона"
-        words = self.words(("ник", 0.96), ("ник", 0.95), ("открой", 0.98))
+        words = self.words(("ник", 0.90), ("ник", 0.95), ("открой", 0.98))
         self.assertFalse(self.wake["verified_nicholas_wake"](phrase, words))
 
     def test_long_gap_between_names_is_rejected(self):
-        words = self.words(("ник", 0.99), ("ник", 0.99), ("найди", 0.60))
+        words = self.words(("ник", 0.90), ("ник", 0.99), ("найди", 0.60))
         words[1]["start"] = 2.2
         words[1]["end"] = 2.44
         words[2]["start"] = 2.53
