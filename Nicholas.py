@@ -9067,6 +9067,7 @@ def nicholas_partial_command_ready(phrase: str, words) -> bool:
             continue
         next_index = index + 1
         if (normalized == "ник" and next_index < len(words)
+                and isinstance(words[next_index], dict)
                 and str(words[next_index].get("word") or "").casefold() == "ник"):
             next_index += 1
         if next_index >= len(words):
