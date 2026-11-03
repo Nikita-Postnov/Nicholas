@@ -408,7 +408,10 @@ def russian_question(parent, title: str, message: str,
         dialog.setEscapeButton(QMessageBox.StandardButton.No)
         dialog.button(QMessageBox.StandardButton.No).setText("Нет")
     if buttons & QMessageBox.StandardButton.Yes:
-        dialog.button(QMessageBox.StandardButton.Yes).setText("Да")
+        yes_button = dialog.button(QMessageBox.StandardButton.Yes)
+        yes_button.setText("Да")
+        if default == QMessageBox.StandardButton.Yes:
+            yes_button.setFocus()
     return dialog.exec()
 
 
@@ -11621,7 +11624,7 @@ class NPCoreChatDialog(QDialog):
                 approved = russian_question(
                     self, title, message,
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
                 ) == QMessageBox.StandardButton.Yes
                 if not approved:
                     self.status.setText("Локальная команда Windows отменена")
