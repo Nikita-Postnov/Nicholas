@@ -12288,7 +12288,9 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
     recent = (f"{int(now - last_ok)} с назад"
               if type(last_ok) in (int, float) and 0 < last_ok <= now
               else "Нет успешного ответа в текущем сеансе")
-    if not app.state.get("wake_by_name", False):
+    if not app.state.get("voice_control_enabled", True):
+        voice = "Голосовое управление отключено (микрофон не используется)"
+    elif not app.state.get("wake_by_name", False):
         voice = "Отключена пользователем"
     elif app.wake.installing:
         voice = "Установка модели"
@@ -12408,6 +12410,7 @@ class NicholasDiagnosticsDialog(QDialog):
         self.network_button.clicked.connect(self.check_network)
         actions.addWidget(self.network_button)
         self.mic_button = QPushButton("Проверить микрофон")
+        self.mic_button.setEnabled(bool(self.app.state.get("voice_control_enabled", True)))
         self.mic_button.clicked.connect(self.check_microphone)
         actions.addWidget(self.mic_button)
         refresh = QPushButton("Обновить")
@@ -12461,7 +12464,8 @@ class NicholasDiagnosticsDialog(QDialog):
             self._resume_wake_after_mic_probe = False
             self.app.wake.resume()
         button = self.network_button if name == "Проверка NPCore" else self.mic_button
-        button.setEnabled(True)
+        button.setEnabled(name != "Проверка микрофона" or
+                          bool(self.app.state.get("voice_control_enabled", True)))
         self.refresh_report()
 
     def check_network(self):
@@ -12488,6 +12492,10 @@ class NicholasDiagnosticsDialog(QDialog):
         self._start_probe("Проверка NPCore", probe)
 
     def check_microphone(self):
+        if not self.app.state.get("voice_control_enabled", True):
+            self._probe_messages["Проверка микрофона"] = "Голосовое управление выключено. Микрофон не открывался."
+            self.refresh_report()
+            return
         if "Проверка микрофона" in self._probe_busy:
             return
         if not IS_WIN:
