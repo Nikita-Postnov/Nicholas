@@ -10953,6 +10953,18 @@ class NicholasSpeech(QObject):
 
 
 
+def nicholas_voice_session_goodbye(text: str) -> bool:
+    """Только самостоятельная благодарность завершает голосовую сессию."""
+    if not isinstance(text, str):
+        return False
+    phrase = " ".join(re.sub(r"[,.!?;:«»]+", " ", text.casefold().replace("ё", "е")).split())
+    return phrase in (
+        "спасибо", "спасибо ник", "спасибо николас", "спасибо тебе",
+        "спасибо тебе ник", "спасибо тебе николас",
+        "ник спасибо", "николас спасибо", "все ник", "все николас",
+    )
+
+
 class NPCoreChatDialog(QDialog):
     def __init__(self, app):
         super().__init__(None)
@@ -10974,6 +10986,7 @@ class NPCoreChatDialog(QDialog):
         self._conversation_until = 0.0
         self._conversation_generation = 0
         self._tts_resume_after = 0.0
+        self._conversation_dimmed = False
         self.setWindowTitle("Разговор с Николасом · NPCore")
         self.setWindowIcon(make_icon())
         self.resize(680, 580)
@@ -11010,6 +11023,25 @@ class NPCoreChatDialog(QDialog):
         footer.addWidget(self.send)
         footer.addWidget(self.stop_tts_button)
         lay.addLayout(footer)
+        # Клик по любому элементу окна (включая текстовые поля) возвращает 100%.
+        for target in (self, self.transcript, self.transcript.viewport(),
+                       self.edit, self.edit.viewport(), self.clear_chat_button,
+                       self.mic_button, self.send, self.stop_tts_button, self.status):
+            target.installEventFilter(self)
+
+    def _set_conversation_dimmed(self, dimmed: bool) -> None:
+        self._conversation_dimmed = bool(dimmed)
+        self.setWindowOpacity(0.5 if dimmed else 1.0)
+
+    def eventFilter(self, obj, event):
+        if (self._conversation_dimmed and event.type() == QEvent.Type.MouseButtonPress):
+            self._set_conversation_dimmed(False)
+        return super().eventFilter(obj, event)
+
+    def mousePressEvent(self, event):
+        if self._conversation_dimmed:
+            self._set_conversation_dimmed(False)
+        super().mousePressEvent(event)
 
     def clear_chat(self):
         if self._pc_intent_pending is not None:
@@ -11022,6 +11054,7 @@ class NPCoreChatDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._set_conversation_dimmed(False)
         self._voice_auto = False
         enabled = bool(self.app.state.get("voice_control_enabled", True))
         self.mic_button.setEnabled(enabled)
@@ -11035,6 +11068,7 @@ class NPCoreChatDialog(QDialog):
             return
         self._conversation_generation += 1
         self._conversation_until = time.monotonic() + 30.0
+        self._set_conversation_dimmed(False)
         self._wake_visible_session = True
         self.app.wake.pause()
         QTimer.singleShot(0, lambda: self._conversation_tick(self._conversation_generation))
@@ -11045,8 +11079,14 @@ class NPCoreChatDialog(QDialog):
         if not self.app.state.get("voice_control_enabled", True):
             self.end_continuous_session()
             return
-        if (time.monotonic() >= self._conversation_until or not self.isVisible()
-                or not self.app.rem.connected):
+        if not self.isVisible() or not self.app.rem.connected:
+            self.end_continuous_session()
+            return
+        if (self._voice_request or self._voice_action
+                or not self.send.isEnabled()):
+            # Время выполнения команды/распознавания не считаем молчанием.
+            self._conversation_until = time.monotonic() + 30.0
+        elif time.monotonic() >= self._conversation_until:
             self.end_continuous_session()
             return
         talker = getattr(self.app, 'speech', None)
@@ -11074,12 +11114,11 @@ class NPCoreChatDialog(QDialog):
     def _conversation_heard(self, text):
         if not self._conversation_until:
             return False
-        phrase = " ".join(text.casefold().replace("ё", "е").strip(" .,!?:;").split())
-        if phrase in ("спасибо николас", "спасибо тебе николас", "все николас",
-                      "спасибо ник", "спасибо тебе ник", "все ник"):
+        if nicholas_voice_session_goodbye(text):
             self.transcript.appendPlainText("\nТы (голос): " + text + "\nНиколас: Обращайся!")
             self.edit.clear()
             self.end_continuous_session()
+            self._set_conversation_dimmed(True)
             return True
         if time.monotonic() < self._conversation_until:
             self._conversation_until = time.monotonic() + 30.0
@@ -11092,6 +11131,7 @@ class NPCoreChatDialog(QDialog):
         QTimer.singleShot(0, self._start_voice)
 
     def hideEvent(self, event):
+        self._set_conversation_dimmed(False)
         if self._conversation_until:
             self.end_continuous_session()
         talker = getattr(self.app, "speech", None)
@@ -11104,6 +11144,7 @@ class NPCoreChatDialog(QDialog):
         super().hideEvent(event)
 
     def closeEvent(self, event):
+        self._set_conversation_dimmed(False)
         if self._conversation_until:
             self.end_continuous_session()
         self._voice_auto = False
@@ -11129,6 +11170,8 @@ class NPCoreChatDialog(QDialog):
                 self.status.setText("Микрофон выключен. Можно печатать.")
             self.mic_button.setText("🎙 Говорить")
         else:
+            if self.app.rem.connected and not self._conversation_until:
+                self.begin_continuous_session()
             self._voice_auto = True
             self._start_voice()
 
@@ -11466,8 +11509,14 @@ class NPCoreChatDialog(QDialog):
 
     def _resume_voice(self):
         self._voice_auto = False
-        if self._conversation_until and time.monotonic() < self._conversation_until:
+        if (self._conversation_until and self.isVisible()
+                and self.app.state.get("voice_control_enabled", True)):
+            self._conversation_until = time.monotonic() + 30.0
+            self._set_conversation_dimmed(True)
             self.app.wake.pause()
+            # Не ждём следующего опроса таймера: начинаем слушать сразу.
+            self._voice_auto = True
+            QTimer.singleShot(0, self._start_voice)
             return
         if self.isVisible() and not self._voice_running:
             self.app.wake.resume()
@@ -13567,6 +13616,11 @@ class NicholasApp(QObject):
         if self.rem.connected:
             self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
+        if command and nicholas_voice_session_goodbye(command):
+            if not self._npcore_chat._conversation_heard(command):
+                self._voice_feedback("✅ Обращайся!", stage="success", log_chat=True)
+                self.wake.resume()
+            return
         recognized = str(phrase or "").strip()[:180]
         self.wake.last_user_phrase = recognized
         self._npcore_chat.transcript.appendPlainText("\nТы (голос, локально): " +
