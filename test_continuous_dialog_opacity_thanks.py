@@ -23,7 +23,7 @@ def method(name, env):
 def goodbye():
     node = next(x for x in TREE.body if isinstance(x, ast.FunctionDef)
                 and x.name == "nicholas_voice_session_goodbye")
-    ns = {}
+    ns = {"re": re}
     exec(compile(ast.Module(body=[node], type_ignores=[]), "Nicholas.py", "exec"), ns)
     return ns[node.name]
 
@@ -33,8 +33,6 @@ class ConversationFadeThanksTests(unittest.TestCase):
         parse = goodbye()
         for phrase in ("спасибо", "Спасибо!", "СПАСИБО.", "спасибо николас",
                        "Ник, спасибо!", "Спасибо тебе, Ник", "всё ник"):
-            if phrase == "всё ник":
-                continue
             self.assertTrue(parse(phrase), phrase)
         for phrase in ("спасибо за статью", "найди спасибо в интернете",
                        "поищи песню спасибо", "заранее спасибо", "спасибочки",
@@ -105,6 +103,28 @@ class ConversationFadeThanksTests(unittest.TestCase):
         self.assertIn("self.edit.viewport()", sources["__init__"])
         self.assertIn("self._set_conversation_dimmed(False)", sources["showEvent"])
         self.assertIn("self._set_conversation_dimmed(False)", sources["hideEvent"])
+
+    def test_manual_recording_enables_followup_session(self):
+        handler = method("toggle_voice", {})
+        chat = types.SimpleNamespace(
+            app=types.SimpleNamespace(state={"voice_control_enabled": True},
+                                      rem=types.SimpleNamespace(connected=True)),
+            _voice_auto=False, _conversation_until=0.0,
+            begin_continuous_session=Mock(), _start_voice=Mock())
+        handler(chat)
+        chat.begin_continuous_session.assert_called_once()
+        chat._start_voice.assert_called_once()
+
+    def test_wake_thanks_is_intercepted_before_pc_and_npcore_commands(self):
+        app = next(x for x in TREE.body if isinstance(x, ast.ClassDef)
+                   and x.name == "NicholasApp")
+        wake = next(x for x in app.body if isinstance(x, ast.FunctionDef)
+                    and x.name == "_on_wake_detected")
+        fragment = ast.get_source_segment(SOURCE, wake)
+        self.assertIn("nicholas_voice_session_goodbye(command)", fragment)
+        self.assertIn("self.wake.resume()", fragment)
+        self.assertLess(fragment.index("nicholas_voice_session_goodbye(command)"),
+                        fragment.index("macro_runner ="))
 
     def test_idle_timeout_preserved_and_processing_not_counted(self):
         tick = ast.get_source_segment(
