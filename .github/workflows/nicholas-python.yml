@@ -30,6 +30,8 @@ jobs:
         run: python -m unittest -v test_close_with_choice.py
       - name: Test voice disabled without microphone access
         run: python -m unittest -v test_voice_control_master_switch
+      - name: Test voice command Yes focus
+        run: python -m unittest -v test_voice_confirmation_yes_focus
       - name: Test repeated Nick wake acknowledgement
         run: python -m unittest -v test_repeated_nick_wake
       - name: Test continuous voice session
