@@ -8974,9 +8974,52 @@ def contains_nicholas_wake(phrase: str) -> bool:
     ))
 
 
+def nicholas_repeated_nick_verified(phrase: str, words) -> bool:
+    """Повторное «Ник, Ник, команда»: независимая проверка обоих обращений.
+
+    Одиночное «Ник» по-прежнему требует прежнего высокого порога уверенности.
+    """
+    if not isinstance(words, list) or len(words) < 3:
+        return False
+    tokens = re.findall(r"[а-яёa-z0-9]+", str(phrase).casefold().replace("ё", "е"))
+    if len(tokens) < 3 or tokens[:2] != ["ник", "ник"]:
+        return False
+    command = remaining_nicholas_command(phrase)
+    if not command or re.fullmatch(r"(?:ник|николас)[\s,!.?]*", command.casefold()):
+        return False
+    recognized = []
+    for entry in words[:3]:
+        if not isinstance(entry, dict):
+            return False
+        word = str(entry.get("word") or "").casefold().replace("ё", "е")
+        conf = entry.get("conf")
+        start, end = entry.get("start"), entry.get("end")
+        if (type(conf) not in (int, float) or not math.isfinite(conf)
+                or type(start) not in (int, float) or not math.isfinite(start)
+                or type(end) not in (int, float) or not math.isfinite(end)
+                or not 0.0 <= start < end):
+            return False
+        recognized.append((word, conf, start, end))
+    first, second, action = recognized
+    if first[0] != "ник" or second[0] != "ник":
+        return False
+    if first[1] < 0.85 or second[1] < 0.85 or action[1] < 0.85:
+        return False
+    if not (0.14 <= first[3] - first[2] <= 1.8
+            and 0.14 <= second[3] - second[2] <= 1.8
+            and 0 <= second[2] - first[3] <= 1.0
+            and 0 <= action[2] - second[3] <= 1.8):
+        return False
+    command_tokens = re.findall(r"[а-яёa-z0-9]+", command.casefold().replace("ё", "е"))
+    return bool(command_tokens and action[0] == command_tokens[0]
+                and action[0] not in ("ник", "николас"))
+
+
 def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) -> bool:
     if not contains_nicholas_wake(phrase) or not isinstance(words, list):
         return False
+    if nicholas_repeated_nick_verified(phrase, words):
+        return True
     match = re.match(
         r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(николас|ник)(?!\w)",
         phrase.casefold().replace("ё", "е").strip(),
@@ -9022,9 +9065,14 @@ def nicholas_partial_command_ready(phrase: str, words) -> bool:
         normalized = str(entry.get("word") or "").casefold().replace("ё", "е")
         if normalized not in ("николас", "ник"):
             continue
-        if index + 1 >= len(words):
+        next_index = index + 1
+        if (normalized == "ник" and next_index < len(words)
+                and isinstance(words[next_index], dict)
+                and str(words[next_index].get("word") or "").casefold() == "ник"):
+            next_index += 1
+        if next_index >= len(words):
             return False
-        next_word = words[index + 1]
+        next_word = words[next_index]
         if not isinstance(next_word, dict):
             return False
         next_text = str(next_word.get("word") or "").casefold().replace("ё", "е")
@@ -9095,7 +9143,15 @@ def remaining_nicholas_command(phrase: str) -> str:
         r"^\s*(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)(?!\w)",
         phrase.casefold().replace("ё", "е"),
     )
-    return phrase[match.end():].lstrip(" ,:;.!?-—") if match else ""
+    if not match:
+        return ""
+    command = phrase[match.end():].lstrip(" ,:;.!?-—")
+    # Vosk иногда повторяет краткое wake-слово. Не превращаем второй «Ник»
+    # в часть команды, но допускаем только одно повторение в начале.
+    duplicate = re.match(r"^(?:ник|николас)(?!\w)[\s,!:;.\-—]*", command.casefold().replace("ё", "е"))
+    if duplicate:
+        command = command[duplicate.end():].lstrip(" ,:;.!?-—")
+    return command
 
 
 def nicholas_quick_local_phrase(phrase: str) -> bool:
