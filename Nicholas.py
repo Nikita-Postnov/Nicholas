@@ -8985,7 +8985,7 @@ def nicholas_repeated_nick_verified(phrase: str, words) -> bool:
     if len(tokens) < 3 or tokens[:2] != ["ник", "ник"]:
         return False
     command = remaining_nicholas_command(phrase)
-    if not command or re.fullmatch(r"(?:ник|николас)[\\s,!.?]*", command.casefold()):
+    if not command or re.fullmatch(r"(?:ник|николас)[\s,!.?]*", command.casefold()):
         return False
     recognized = []
     for entry in words[:3]:
@@ -9147,7 +9147,7 @@ def remaining_nicholas_command(phrase: str) -> str:
     command = phrase[match.end():].lstrip(" ,:;.!?-—")
     # Vosk иногда повторяет краткое wake-слово. Не превращаем второй «Ник»
     # в часть команды, но допускаем только одно повторение в начале.
-    duplicate = re.match(r"^(?:ник|николас)(?!\\w)[\\s,!:;.\\-—]*", command.casefold().replace("ё", "е"))
+    duplicate = re.match(r"^(?:ник|николас)(?!\w)[\s,!:;.\-—]*", command.casefold().replace("ё", "е"))
     if duplicate:
         command = command[duplicate.end():].lstrip(" ,:;.!?-—")
     return command
