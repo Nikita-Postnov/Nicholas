@@ -8,6 +8,7 @@ on:
       - tests/test_nicholas_menu_zorder.py
       - tests/test_nicholas_window_layer.py
       - tests/test_nicholas_bubble_owner.py
+      - tests/test_nicholas_bubble_zorder_group.py
       - .github/workflows/nicholas-menu-zorder.yml
   pull_request:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - tests/test_nicholas_menu_zorder.py
       - tests/test_nicholas_window_layer.py
       - tests/test_nicholas_bubble_owner.py
+      - tests/test_nicholas_bubble_zorder_group.py
       - .github/workflows/nicholas-menu-zorder.yml
 
 jobs:
@@ -37,6 +39,7 @@ jobs:
           python -m unittest -v
           tests.test_nicholas_window_layer
           tests.test_nicholas_bubble_owner
+          tests.test_nicholas_bubble_zorder_group
           tests.test_nicholas_menu_zorder
           tests.test_nicholas_menu_overlap
           tests.test_nicholas_menu_flyouts

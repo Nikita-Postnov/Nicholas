@@ -4232,35 +4232,52 @@ class BubbleWin(QWidget):
         self._last_layer_check_at = time.monotonic()
         if not IS_WIN:
             return
-        if self.pet.st.get("always_on_top", True):
-            try:
-                ctypes.windll.user32.SetWindowPos(
-                    int(self.winId()), -1, 0, 0, 0, 0,
-                    0x0001 | 0x0002 | 0x0010 | 0x0200,
-                )
-            except (OSError, ValueError, AttributeError, TypeError):
-                log.debug("Не удалось закрепить реплику над другими окнами", exc_info=True)
-            return
         try:
             user32 = ctypes.windll.user32
-            user32.GetForegroundWindow.restype = ctypes.wintypes.HWND
-            user32.GetWindowLongW.argtypes = (ctypes.wintypes.HWND, ctypes.c_int)
-            user32.GetWindowLongW.restype = ctypes.c_long
-            user32.SetWindowPos.argtypes = (
-                ctypes.wintypes.HWND, ctypes.wintypes.HWND,
+            set_pos = user32.SetWindowPos
+            set_pos.argtypes = (
+                ctypes.c_void_p, ctypes.c_void_p,
                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
             )
-            user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+            set_pos.restype = ctypes.wintypes.BOOL
             hwnd = int(self.winId())
-            flags = 0x0001 | 0x0002 | 0x0010 | 0x0200
-            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)
+            flags = 0x0001 | 0x0002 | 0x0010
+            if self.pet.st.get("always_on_top", True):
+                set_pos(hwnd, -1, 0, 0, 0, 0, flags | 0x0200)
+                return
+
+            #НП: Реплика — owned tool window. Нельзя оставлять владельца
+            #НП: выше активной программы: Windows удержит реплику над ним.
+            #НП: SWP_NOOWNERZORDER здесь запрещён — опускаем всю пару окон.
+            pet_hwnd = int(self.pet.winId())
+            set_pos(pet_hwnd, -2, 0, 0, 0, 0, flags)
+            set_pos(hwnd, -2, 0, 0, 0, 0, flags)
+
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
             foreground = user32.GetForegroundWindow()
-            if foreground and foreground != hwnd and not (
-                user32.GetWindowLongW(foreground, -20) & 0x00000008
-            ):
-                user32.SetWindowPos(hwnd, foreground, 0, 0, 0, 0, flags)
-        except (OSError, ValueError, AttributeError, TypeError) as exc:
-            log.warning("Не удалось опустить окно реплики: %s", exc)
+            if not foreground or foreground in (pet_hwnd, hwnd):
+                return
+
+            #НП: Собственные диалоги и меню не должны отправлять Николаса
+            #НП: вниз; чужое активное приложение должно оставаться впереди.
+            user32.GetWindowThreadProcessId.argtypes = (
+                ctypes.c_void_p, ctypes.POINTER(ctypes.wintypes.DWORD),
+            )
+            user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+            pid = ctypes.wintypes.DWORD()
+            user32.GetWindowThreadProcessId(foreground, ctypes.byref(pid))
+            if pid.value == os.getpid():
+                return
+
+            user32.GetWindowLongW.argtypes = (ctypes.c_void_p, ctypes.c_int)
+            user32.GetWindowLongW.restype = ctypes.c_long
+            if user32.GetWindowLongW(foreground, -20) & 0x00000008:
+                return
+
+            set_pos(pet_hwnd, foreground, 0, 0, 0, 0, flags)
+            set_pos(hwnd, foreground, 0, 0, 0, 0, flags)
+        except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+            log.warning("Не удалось синхронизировать порядок окон Николаса и реплики", exc_info=True)
 
     def paintEvent(self, _e) -> None:
         if not self.text:
@@ -14045,7 +14062,7 @@ class NicholasApp(QObject):
                     if widget.isVisible():
                         set_pos(ctypes.c_void_p(int(widget.winId())),
                                 ctypes.c_void_p(-2), 0, 0, 0, 0,
-                                0x0001 | 0x0002 | 0x0010 | 0x0200)
+                                0x0001 | 0x0002 | 0x0010)
             except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
                 log.warning("Не удалось снять нативный topmost у окон Николаса", exc_info=True)
 
