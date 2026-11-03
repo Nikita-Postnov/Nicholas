@@ -11170,6 +11170,8 @@ class NPCoreChatDialog(QDialog):
                 self.status.setText("Микрофон выключен. Можно печатать.")
             self.mic_button.setText("🎙 Говорить")
         else:
+            if self.app.rem.connected and not self._conversation_until:
+                self.begin_continuous_session()
             self._voice_auto = True
             self._start_voice()
 
@@ -13614,6 +13616,9 @@ class NicholasApp(QObject):
         if self.rem.connected:
             self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
+        if command and nicholas_voice_session_goodbye(command):
+            self._npcore_chat._conversation_heard(command)
+            return
         recognized = str(phrase or "").strip()[:180]
         self.wake.last_user_phrase = recognized
         self._npcore_chat.transcript.appendPlainText("\nТы (голос, локально): " +
