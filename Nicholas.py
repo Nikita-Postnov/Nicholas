@@ -11083,7 +11083,7 @@ class NPCoreChatDialog(QDialog):
             self.end_continuous_session()
             return
         if (self._voice_request or self._voice_action
-                or self._voice_running or not self.send.isEnabled()):
+                or not self.send.isEnabled()):
             # Время выполнения команды/распознавания не считаем молчанием.
             self._conversation_until = time.monotonic() + 30.0
         elif time.monotonic() >= self._conversation_until:
@@ -11106,7 +11106,6 @@ class NPCoreChatDialog(QDialog):
             self.microphone.stop(cancel=True)
             self._voice_running = False
         self._wake_visible_session = False
-        self._set_conversation_dimmed(False)
         self.mic_button.setText("🎙 Говорить")
         if self.isVisible():
             self.status.setText("Голосовая сессия завершена. Скажи «Николас» или «Ник», чтобы начать новую.")
@@ -11119,6 +11118,7 @@ class NPCoreChatDialog(QDialog):
             self.transcript.appendPlainText("\nТы (голос): " + text + "\nНиколас: Обращайся!")
             self.edit.clear()
             self.end_continuous_session()
+            self._set_conversation_dimmed(True)
             return True
         if time.monotonic() < self._conversation_until:
             self._conversation_until = time.monotonic() + 30.0
