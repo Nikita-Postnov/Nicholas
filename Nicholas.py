@@ -10957,7 +10957,7 @@ def nicholas_voice_session_goodbye(text: str) -> bool:
     """Только самостоятельная благодарность завершает голосовую сессию."""
     if not isinstance(text, str):
         return False
-    phrase = " ".join(text.casefold().replace("ё", "е").strip(" \\t\\r\\n.,!?;:").split())
+    phrase = " ".join(re.sub(r"[,.!?;:«»]+", " ", text.casefold().replace("ё", "е")).split())
     return phrase in (
         "спасибо", "спасибо ник", "спасибо николас", "спасибо тебе",
         "спасибо тебе ник", "спасибо тебе николас",
@@ -13617,7 +13617,9 @@ class NicholasApp(QObject):
             self._npcore_chat.begin_continuous_session()
         command = remaining_nicholas_command(phrase)
         if command and nicholas_voice_session_goodbye(command):
-            self._npcore_chat._conversation_heard(command)
+            if not self._npcore_chat._conversation_heard(command):
+                self._voice_feedback("✅ Обращайся!", stage="success", log_chat=True)
+                self.wake.resume()
             return
         recognized = str(phrase or "").strip()[:180]
         self.wake.last_user_phrase = recognized
