@@ -9951,6 +9951,53 @@ def open_nicholas_browser(text: str) -> str:
             "Не удалось открыть браузер по умолчанию.")
 
 
+def parse_nicholas_web_search(text: str) -> str | None:
+    """Строго распознаёт просьбу поиска, не перехватывая обычный разговор."""
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 320:
+        return None
+    phrase = text.strip()
+    phrase = re.sub(
+        r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(?:николас|ник)\b\s*[,!:;.\-—]*\s*",
+        "", phrase, flags=re.IGNORECASE,
+    ).strip()
+    phrase = re.sub(r"^пожалуйста\s*[,!:;.\-—]*\s*", "", phrase, flags=re.IGNORECASE)
+    # Запрещаем составные команды и фразы с отложенным исполнением.
+    if re.search(r"(?:\b(?:завтра|потом|не сейчас|а затем|после этого)\b|[;&\n\r])",
+                 phrase.casefold().replace("ё", "е")):
+        return None
+    match = re.match(
+        r"^(?:найди|найти|поищи|поищем|загугли|загуглить|"
+        r"поищи\s+в\s+(?:интернете|сети)|найди\s+в\s+(?:интернете|сети)|"
+        r"найди\s+информацию|поищи\s+информацию|"
+        r"выполни\s+поиск|поиск)\b"
+        r"\s*(?:пожалуйста\s+)?"
+        r"(?:(?:в\s+интернете|в\s+сети|в\s+браузере|"
+        r"информацию\s+про|информацию\s+о|"
+        r"про|о|об|по\s+теме|на\s+тему|по\s+запросу)\s+)?"
+        r"(.+)$",
+        phrase, flags=re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    query = match.group(1).strip(" \t.,!?;:«»\"'")
+    if (not 2 <= len(query) <= 220 or
+            re.fullmatch(r"(?:это|что|там|то|все|что-нибудь)", query, flags=re.IGNORECASE)):
+        return None
+    return query
+
+
+def open_nicholas_web_search(query: str, *, opener=None) -> str:
+    """Открывает HTTPS-поиск браузером ОС без выполнения команд оболочки."""
+    if not isinstance(query, str) or not 2 <= len(query.strip()) <= 220:
+        raise ValueError("Некорректный поисковый запрос")
+    import urllib.parse
+    import webbrowser
+    url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query.strip()})
+    if not (webbrowser.open(url, new=2) if opener is None else opener(url)):
+        return "Не удалось открыть браузер по умолчанию."
+    return "Ищу в интернете: «" + query.strip()[:150] + "»."
+
+
 def parse_browser_open_intent(text: str) -> bool:
     if not isinstance(text, str) or not 0 < len(text) <= 150:
         return False
@@ -11517,6 +11564,20 @@ class NPCoreChatDialog(QDialog):
 
     def _handle_pc_command(self, text: str, *, is_voice: bool = False,
                            action_override: str | None = None) -> bool:
+        if action_override is None:
+            search_query = parse_nicholas_web_search(text)
+            if search_query is not None:
+                try:
+                    message = open_nicholas_web_search(search_query)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    message = "Не удалось выполнить поиск: " + str(exc)[:160]
+                self.status.setText(message)
+                self.transcript.appendPlainText(
+                    "\nТы" + (" (голос)" if is_voice else "") + ": " + text +
+                    "\nНиколас: " + message)
+                self.edit.clear()
+                self._resume_voice()
+                return True
         if action_override is None and self._handle_choice_voice_command(text, is_voice=is_voice):
             return True
         action = parse_windows_pc_command(text, getattr(getattr(self, "app", None), "state", {}).get("voice_aliases", {})) if action_override is None else action_override
