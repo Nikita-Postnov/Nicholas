@@ -13123,7 +13123,7 @@ class PersistentCheckMenuFilter(QObject):
             return False
         kind = event.type()
         if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            action = obj.actionAt(event.pos())
+            action = obj.actionAt(event.position().toPoint())
             if (action is not None and action.isEnabled()
                     and action.isCheckable() and action.menu() is None):
                 self._pressed_menu = obj
@@ -13139,10 +13139,10 @@ class PersistentCheckMenuFilter(QObject):
                 self._pressed_action = None
                 if (action is not None and action.isEnabled() and action.isCheckable()
                         and action.menu() is None):
-                    if obj.actionAt(event.pos()) is action:
+                    if obj.actionAt(event.position().toPoint()) is action:
                         action.trigger()
                     return True
-            action = obj.actionAt(event.pos())
+            action = obj.actionAt(event.position().toPoint())
             if action is not None and action.isEnabled() and action.isCheckable() and action.menu() is None:
                 action.trigger()
                 return True
