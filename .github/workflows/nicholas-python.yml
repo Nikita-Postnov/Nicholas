@@ -38,6 +38,8 @@ jobs:
         run: python -m unittest -v test_browser_voice_search
       - name: Test transparent continuous dialog and thanks stop
         run: python -m unittest -v test_continuous_dialog_opacity_thanks
+      - name: Test reminder left-click completion
+        run: python -m unittest -v test_reminder_left_click_done
       - name: Test continuous voice session
         run: python -m unittest test_voice_session test_voice_session_routing test_continuous_wake_integration test_wake_silence_endpoint test_voice_fast_endpoint test_voice_named_windows test_distinct_wake_gesture test_wake_stale_release test_wake_partial_gate test_wake_gesture_source test_wake_rearm_thread_race test_adaptive_mic_threshold test_polite_voice_commands test_natural_window_phrases test_custom_voice_aliases test_voice_macros -v
       - name: Test Portable builder
