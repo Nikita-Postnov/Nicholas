@@ -7910,6 +7910,11 @@ class ReminderLink(QObject):
         self._busy: set[str] = set()
         self._auth_warned = False
         self._last_quick: tuple | None = None       # что записывали последним (текст, вид, request_id, из очереди)
+        self._tray_queue: deque[dict] = deque()
+        self._tray_active: dict | None = None
+        self._tray_timer = QTimer(self)
+        self._tray_timer.setSingleShot(True)
+        self._tray_timer.timeout.connect(self._tray_finished)
         self.result.connect(self._on_result)
         self.t_poll = QTimer(self)
         self.t_poll.timeout.connect(self.poll)
@@ -7950,6 +7955,9 @@ class ReminderLink(QObject):
     def disconnect(self) -> None:
         link = self.link
         self.link, self.items, self.status = None, {}, "off"
+        self._tray_active = None
+        self._tray_queue.clear()
+        self._tray_timer.stop()
         try:
             link_path().unlink()
         except OSError:
@@ -8029,12 +8037,50 @@ class ReminderLink(QObject):
         self._run("quick:" + str(time.monotonic_ns()), job)
         return True
 
+    def _show_next_tray_reminder(self) -> None:
+        if self._tray_active is not None or self._tray_timer.isActive() or not self._tray_queue:
+            return
+        tray = getattr(self.app, "tray", None)
+        if tray is None:
+            return
+        it = self._tray_queue.popleft()
+        self._tray_active = it
+        tray.showMessage("Николас · напоминание", it["text"],
+                         QSystemTrayIcon.MessageIcon.Information, 15000)
+        self._tray_timer.start(16000)
+
+    def _tray_finished(self) -> None:
+        self._tray_active = None
+        self._show_next_tray_reminder()
+
+    def tray_message_clicked(self) -> None:
+        it = self._tray_active
+        if it is None:
+            return
+        self._tray_active = None
+        self._tray_timer.stop()
+        self.mark_done(it)
+        self._tray_timer.start(300)
+
+    def suspend_tray_reminder(self, seconds: int = 16) -> None:
+        if self._tray_active is None and not self._tray_queue:
+            return
+        if self._tray_active is not None:
+            self._tray_queue.appendleft(self._tray_active)
+            self._tray_active = None
+        self._tray_timer.stop()
+        self._tray_timer.start(max(1000, int(seconds * 1000)))
+
     def mark_done(self, it: dict) -> None:
         if not self.link:
+            self.app.pet.say("status", force=True, report="Нет подключения к NPCore — не отметил «Готово».")
             return
         server, token = self.link
         rid = int(it["id"])
-        self._run(f"done:{rid}", lambda: http_json("POST", f"{server}/api/desk/reminders/{rid}/done", token, {}))
+        op = f"done:{rid}"
+        if op in self._busy:
+            return
+        self._run(op, lambda: http_json("POST", f"{server}/api/desk/reminders/{rid}/done", token, {}))
 
     def _on_result(self, op: str, data, err) -> None:
         self._busy.discard(op)
@@ -8081,14 +8127,25 @@ class ReminderLink(QObject):
             if data and any(it.get("type") == "reminder" and it.get("ok") for it in data.get("items") or []):
                 self.poll()                            # новое напоминание — сразу в список ближайших
         elif op.startswith("done:"):
+            rid = int(op.partition(":")[2])
             if err:
-                pet.say("status", force=True, report=f"Не смог отметить «Готово»: {err[1]}.")
+                text = f"Не смог отметить «Готово»: {err[1]}."
             elif (data or {}).get("ok"):
+                self.items = {key: item for key, item in self.items.items() if item["id"] != rid}
+                self.poll()
                 pet.start("happy")
-                pet.say("status", force=True, report=random.choice(
-                    ["Отметил: готово ✓", "Готово! Вычеркнул.", "Принято, в боте тоже отметил."]))
+                text = random.choice(
+                    ["Отметил: готово ✓", "Готово! Вычеркнул.", "Принято, в боте тоже отметил."])
             else:
-                pet.say("status", force=True, report="Бот это напоминание уже не ждёт.")
+                text = "Бот это напоминание уже не ждёт."
+            if self.app.state.get("hidden") and self.app.tray is not None:
+                self.suspend_tray_reminder(5)
+                self.app.tray.showMessage(
+                    "Николас · напоминание", text,
+                    QSystemTrayIcon.MessageIcon.Information if not err and (data or {}).get("ok")
+                    else QSystemTrayIcon.MessageIcon.Warning, 4000)
+            else:
+                pet.say("status", force=True, report=text)
 
     def set_items(self, items: list, server_now=None, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -8127,7 +8184,8 @@ class ReminderLink(QObject):
         text = f"{intro}\n«{it['text']}»"
         pet, tray = self.app.pet, self.app.tray
         if self.app.state.get("hidden") and tray is not None:     # Николаса спрятали — хотя бы в трей
-            tray.showMessage("Николас · напоминание", it["text"], QSystemTrayIcon.MessageIcon.Information, 15000)
+            self._tray_queue.append(dict(it))
+            self._show_next_tray_reminder()
             return
         pet.notify("reminder", text, "Щёлкни — «Готово» · правой — скрыть",
                    lambda i=dict(it): self.mark_done(i), dur=90.0, key=f"rem:{it['id']}:{it['ts']}")
@@ -12250,6 +12308,7 @@ class NPCoreCompanion(QObject):
                 save_state(self.app.state)
             self.app.pet.say("status", force=True, report=text)
             if self.app.tray and mode == "auto":
+                self.app.rem.suspend_tray_reminder(12)
                 self.app.tray.showMessage("Николас · " + ("утро" if period == "morning" else "вечер"),
                                           text[:220], QSystemTrayIcon.MessageIcon.Information, 12000)
 
@@ -13222,6 +13281,7 @@ class NicholasApp(QObject):
             self.tray = QSystemTrayIcon(make_icon(), self)
             self.tray.setToolTip("Николас")
             self.tray.activated.connect(self._tray_click)
+            self.tray.messageClicked.connect(self.rem.tray_message_clicked)
             self.tray_menu = self.build_menu()
             self.tray_menu.aboutToShow.connect(lambda: self.build_menu(self.tray_menu))
             self.tray.setContextMenu(self.tray_menu)
@@ -14176,6 +14236,7 @@ class NicholasApp(QObject):
             return
         self._github_update_busy = True
         if self.tray:
+            self.rem.suspend_tray_reminder(4)
             self.tray.showMessage("Николас", "Проверяю обновление в GitHub…",
                                   QSystemTrayIcon.MessageIcon.Information, 3500)
         threading.Thread(target=self._github_update_worker, daemon=True).start()
