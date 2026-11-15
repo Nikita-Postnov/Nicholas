@@ -12586,6 +12586,9 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
     update_status = ("Доступно при подключении NPCore" if connected else
                      "Нужно подключение к NPCore") if script_mode else "Недоступно для данного способа запуска"
     error_file = SCRIPT_PATH.with_name("Nicholas-update-error.txt")
+    frame = getattr(getattr(app, "pet", None), "frame", None)
+    frame_ms = frame.interval() if frame is not None else 0
+    cpu_percent = getattr(getattr(app, "cpu_meter", None), "percent", None)
     return [
         ("Операционная система", "Windows" if IS_WIN else "Другая ОС"),
         ("Python", f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"),
@@ -12607,10 +12610,11 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
          str(getattr(app.wake, "last_wake_ack_phrase", "") or "Нет данных")),
         ("Текущая анимация персонажа", str(getattr(getattr(app, "pet", None), "activity", "неизвестно"))),
         ("Экономия ресурсов", "Включена" if app.state.get("resource_saver", True) else "Выключена"),
-        ("Частота перерисовки", str(round(1000 / max(1, app.pet.frame.interval()))) + " кадров/с"),
+        ("Частота перерисовки",
+         str(round(1000 / frame_ms)) + " кадров/с" if frame_ms > 0 else "Нет данных"),
         ("Загрузка CPU Николасом",
-         f"{app.cpu_meter.percent:.1f}% от всех логических процессоров"
-         if app.cpu_meter.percent is not None else "Вычисляется"),
+         f"{cpu_percent:.1f}% от всех логических процессоров"
+         if cpu_percent is not None else "Вычисляется"),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Длительность захвата и потокового распознавания",
          str(app.wake.last_audio_capture_ms) + " мс"
