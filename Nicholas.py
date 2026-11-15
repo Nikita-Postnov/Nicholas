@@ -3450,7 +3450,7 @@ SLEEP_IDLE = 5 * 60          # столько секунд без мыши и к
 
 
 DEFAULT_STATE = {
-    "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True,
+    "night_mode": True, "weather_on": True, "weather_src": "auto", "weather_city": "", "social_gestures": True, "resource_saver": True,
     "weather_last": None, "hotkey": True, "wake_by_name": True, "voice_control_enabled": True, "mic_sensitivity": "normal", "capture_queue": [],
     "allowed_programs": [], "voice_aliases": {}, "voice_macros": {},
     "tts_on": False, "tts_rate": 0.0, "tts_volume": 0.8,
@@ -4791,6 +4791,44 @@ def play_clap() -> None:
         log.debug("хлопок недоступен", exc_info=True)
 
 
+def nicholas_frame_interval(activity: str, *, visible: bool = True,
+                            resource_saver: bool = True, moving: bool = False,
+                            airborne: bool = False, dragging: bool = False,
+                            bubble: bool = False, transition: bool = False,
+                            hovering: bool = False) -> int:
+    """Интервал перерисовки: сохраняем плавность активных действий и экономим на ожидании."""
+    if not visible:
+        return 250
+    if not resource_saver or moving or airborne or dragging or bubble or transition or hovering:
+        return 33
+    if activity in ("sleep", "nap_desk"):
+        return 100
+    if activity in ("idle", "watch", "think", "work_sit", "work_stand", "whistle"):
+        return 66
+    return 33
+
+
+class NicholasCpuMeter:
+    """Нагрузка текущего процесса в процентах суммарной мощности логических процессоров."""
+
+    def __init__(self):
+        self.percent: float | None = None
+        self._wall = time.monotonic()
+        self._cpu = time.process_time()
+        self._cores = max(1, os.cpu_count() or 1)
+
+    def sample(self, *, wall: float | None = None, cpu: float | None = None) -> float | None:
+        wall = time.monotonic() if wall is None else wall
+        cpu = time.process_time() if cpu is None else cpu
+        elapsed = wall - self._wall
+        if elapsed < 0.5:
+            return self.percent
+        used = max(0.0, cpu - self._cpu)
+        self.percent = round(min(100.0, 100.0 * used / elapsed / self._cores), 1)
+        self._wall, self._cpu = wall, cpu
+        return self.percent
+
+
 class Pet(QWidget):
     BASE_W, BASE_H, FEET = 280, 380, 48     # FEET — запас под ступнями (ноги свисают с окна)
 
@@ -5813,6 +5851,8 @@ class Pet(QWidget):
         if not self.isVisible():
             if self.bubble_win.isVisible():
                 self.bubble_win.hide()
+            if self.frame.interval() != 250:
+                self.frame.setInterval(250)
             return
         self.bubble_hover = self.bubble_win.cursor_over_content()
         self._poll_ctrl_drag()
@@ -5835,12 +5875,15 @@ class Pet(QWidget):
         self._place()
         self.update()
         self._sync_bubble(now)
-        # Пружины, жесты и переходы требуют ровных 30 кадров/с. Реже (15) — только когда он спит
-        # и ничего не происходит: иначе движения становятся дёргаными.
-        calm = (self.activity in ("sleep", "nap_desk") and not self.dragging and not self.airborne
-                and self.bubble is None and self._turn is None and self._lap_anim is None
-                and self._seat_k in (0.0, 1.0))
-        want = 66 if calm else 33
+        # На спокойных кадрах рисуем реже; движения, речь и переходы остаются плавными.
+        want = nicholas_frame_interval(
+            self.activity, resource_saver=self.st.get("resource_saver", True),
+            moving=self.moving, airborne=self.airborne, dragging=self.dragging,
+            bubble=bool(self.bubble),
+            transition=(self._turn is not None or self._lap_anim is not None
+                        or self._seat_k not in (0.0, 1.0)),
+            hovering=self._hover_paused,
+        )
         if self.frame.interval() != want:
             self.frame.setInterval(want)
         if measuring:
@@ -12563,6 +12606,11 @@ def nicholas_diagnostic_lines(app, *, now: float | None = None) -> list[tuple[st
         ("Фраза, вызвавшая жест",
          str(getattr(app.wake, "last_wake_ack_phrase", "") or "Нет данных")),
         ("Текущая анимация персонажа", str(getattr(getattr(app, "pet", None), "activity", "неизвестно"))),
+        ("Экономия ресурсов", "Включена" if app.state.get("resource_saver", True) else "Выключена"),
+        ("Частота перерисовки", str(round(1000 / max(1, app.pet.frame.interval()))) + " кадров/с"),
+        ("Загрузка CPU Николасом",
+         f"{app.cpu_meter.percent:.1f}% от всех логических процессоров"
+         if app.cpu_meter.percent is not None else "Вычисляется"),
         ("Последняя фраза Vosk", getattr(app.wake, "last_recognized_phrase", "") or "Нет данных"),
         ("Длительность захвата и потокового распознавания",
          str(app.wake.last_audio_capture_ms) + " мс"
@@ -13241,6 +13289,10 @@ class NicholasApp(QObject):
         self._window_layer_filter = NicholasWindowLayerFilter(self)
         QApplication.instance().installEventFilter(self._window_layer_filter)
         self._quitting = False
+        self.cpu_meter = NicholasCpuMeter()
+        self._cpu_timer = QTimer(self)
+        self._cpu_timer.timeout.connect(self.cpu_meter.sample)
+        self._cpu_timer.start(3000)
         self._github_update_busy = False
         self._persistent_menu_filter = PersistentCheckMenuFilter(self)
         self.github_update_checked.connect(self._github_update_finished)
@@ -13991,6 +14043,11 @@ class NicholasApp(QObject):
         else:
             na = hist.addAction("Пока ничего")
             na.setEnabled(False)
+        saver = settings.addAction("Экономия ресурсов (адаптивная анимация)")
+        saver.setCheckable(True)
+        saver.setChecked(bool(st.get("resource_saver", True)))
+        saver.setToolTip("Уменьшает частоту перерисовки в ожидании и во сне; движения и жесты остаются плавными.")
+        saver.toggled.connect(lambda enabled: self._set("resource_saver", bool(enabled)))
         transparency = settings.addAction("Полупрозрачный режим (50%)")
         transparency.setCheckable(True)
         transparency.setChecked(bool(st.get("transparency_mode", False)))
