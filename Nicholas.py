@@ -4796,10 +4796,12 @@ def nicholas_frame_interval(activity: str, *, visible: bool = True,
                             airborne: bool = False, dragging: bool = False,
                             bubble: bool = False, transition: bool = False,
                             hovering: bool = False) -> int:
-    """Интервал перерисовки: сохраняем плавность активных действий и экономим на ожидании."""
+    """Плавное движение до 60 FPS; в покое сохраняем редкую перерисовку."""
     if not visible:
         return 250
-    if not resource_saver or moving or airborne or dragging or bubble or transition or hovering:
+    if moving or airborne or dragging or transition or not resource_saver:
+        return 16  # около 60 FPS: меньше скачок целочисленных координат окна
+    if bubble or hovering:
         return 33
     if activity in ("sleep", "nap_desk"):
         return 100
