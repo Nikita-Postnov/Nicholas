@@ -4953,7 +4953,7 @@ class Pet(QWidget):
         self.menu_open = False
         self.cursor_near_since: float | None = None
         self._last_cursor = cursor_pos()
-        self._chase_cd = now + 60
+        self._chase_cd = now + 15
         self.plat_since = now
         self.fall_y0 = self.py
         self.knocked = False
@@ -6091,7 +6091,7 @@ class Pet(QWidget):
             self.cursor_near_since = None
             return
         cur = cursor_pos()
-        near = abs(cur.x() - self.px) < 240 * self.s and self.py - 200 * self.s < cur.y() < self.py + 10
+        near = abs(cur.x() - self.px) < 300 * self.s and self.py - 200 * self.s < cur.y() < self.py + 10
         moved = (cur - self._last_cursor).manhattanLength() > 2
         self._last_cursor = cur
         if not near:
@@ -6099,8 +6099,8 @@ class Pet(QWidget):
         elif moved:
             if self.cursor_near_since is None:
                 self.cursor_near_since = now
-            elif now - self.cursor_near_since > 1.8:
-                self._chase_cd = now + 25
+            elif now - self.cursor_near_since > 1.0:
+                self._chase_cd = now + 12
                 self.cursor_near_since = None
                 self.start("chase")
                 self.say("chase")
