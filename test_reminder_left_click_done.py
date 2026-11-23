@@ -270,5 +270,50 @@ class ReminderLeftClickTests(unittest.TestCase):
             self.assertIn("WindowTransparentForInput", ast.unparse(fn))
 
 
+    def test_fullscreen_auto_hide_falls_back_to_tray(self):
+        show = method("ReminderLink", "show", {
+            "dt": dt, "random": random, "REM_INTRO": ["Напоминание:"]})
+        pet, tray = Mock(), Mock()
+        pet.hidden_by_fullscreen = True
+        pet.isVisible.return_value = False
+        obj = types.SimpleNamespace(
+            app=types.SimpleNamespace(state={"hidden": False}, pet=pet, tray=tray),
+            _tray_queue=deque(), _show_next_tray_reminder=Mock(),
+        )
+        reminder = {"id": 7, "ts": 1700000000, "text": "ТЕСТ"}
+        show(obj, reminder)
+        self.assertEqual(list(obj._tray_queue), [reminder])
+        obj._show_next_tray_reminder.assert_called_once()
+        pet.notify.assert_not_called()
+
+    def test_visible_reminder_stays_clickable_even_with_tray_available(self):
+        show = method("ReminderLink", "show", {
+            "dt": dt, "random": types.SimpleNamespace(choice=lambda items: items[0]),
+            "REM_INTRO": ["Напоминание:"]})
+        pet = Mock()
+        pet.hidden_by_fullscreen = False
+        pet.isVisible.return_value = True
+        obj = types.SimpleNamespace(
+            app=types.SimpleNamespace(state={"hidden": False}, pet=pet, tray=Mock()),
+            _tray_queue=deque(), _show_next_tray_reminder=Mock(),
+            mark_done=Mock(),
+        )
+        item = {"id": 8, "ts": 1700000000, "text": "Проверить"}
+        show(obj, item)
+        self.assertEqual(len(obj._tray_queue), 0)
+        args = pet.notify.call_args.args
+        self.assertEqual(args[0], "reminder")
+        self.assertIn("Готово", args[2])
+        args[3]()
+        obj.mark_done.assert_called_once_with(item)
+
+    def test_reminder_polling_is_faster_than_bot_reschedule_window(self):
+        value = next(n.value for n in TREE.body
+                     if isinstance(n, ast.Assign)
+                     and any(isinstance(t, ast.Name) and t.id == "REM_POLL_SEC"
+                             for t in n.targets))
+        self.assertLessEqual(value.value, 30)
+
+
 if __name__ == "__main__":
     unittest.main()
