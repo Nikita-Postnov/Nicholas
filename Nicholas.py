@@ -7819,7 +7819,7 @@ class LaptopCareLink(QObject):
 #  и в нужную минуту приносит листочек. Щелчок по облачку — «Готово» в боте.
 # ═══════════════════════════════════════════════════════════════════════════
 LINK_FILE_NAME = "npcore_link.json"
-REM_POLL_SEC = 60
+REM_POLL_SEC = 15
 REM_LATE_SEC = 10 * 60              # опоздали больше — «пока тебя не было»
 REM_STALE_SEC = 3 * 3600            # совсем старые молча пропускаем
 REM_INTRO = ["Тук-тук! Ты просил напомнить:", "Записка от бота:", "Напоминаю:", "Не забудь:",
@@ -8231,7 +8231,11 @@ class ReminderLink(QObject):
         intro = f"Пока тебя не было, в {when} было напоминание:" if late else random.choice(REM_INTRO)
         text = f"{intro}\n«{it['text']}»"
         pet, tray = self.app.pet, self.app.tray
-        if self.app.state.get("hidden") and tray is not None:     # Николаса спрятали — хотя бы в трей
+        # Fullscreen auto-hide does not set state["hidden"]. In that mode a
+        # bubble would stay queued forever while the pet window is invisible.
+        # Use a Windows notification instead of silently missing the reminder.
+        if tray is not None and (self.app.state.get("hidden")
+                                or pet.hidden_by_fullscreen or not pet.isVisible()):
             self._tray_queue.append(dict(it))
             self._show_next_tray_reminder()
             return
