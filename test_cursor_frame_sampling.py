@@ -90,7 +90,11 @@ class SharedCursorFrameTests(unittest.TestCase):
         pet.bubble_win.cursor_over_content.assert_called_once_with(point)
         pet._poll_ctrl_drag.assert_called_once_with(point)
         pet._hover_body.assert_called_once_with(point)
-        pet._act.assert_called_once_with(0.02, 10.0, point)
+        pet._act.assert_called_once()
+        dt_value, now_value, cursor_value = pet._act.call_args.args
+        self.assertAlmostEqual(dt_value, 0.02)
+        self.assertEqual(now_value, 10.0)
+        self.assertIs(cursor_value, point)
         pet._check_chase.assert_called_once_with(10.0, point)
         pet._check_cursor_social.assert_called_once_with(10.0, point)
         pet._face.assert_called_once_with(10.0, point)
