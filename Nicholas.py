@@ -4147,6 +4147,8 @@ class BubbleWin(QWidget):
         self.foot_font = QFont("Segoe UI")
         self.flags_ = int(Qt.AlignmentFlag.AlignCenter.value) | int(Qt.TextFlag.TextWordWrap.value)
         self.footer, self.text_h, self.accent = "", 0.0, "#4ade80"
+        self._layout_cache_key = None
+        self._layout_cache_size = None
 
     def sync(self, text: str, alpha: float, hx: float, head_top: float, head_mid: float, s: float,
              footer: str = "", accent: str = "#4ade80", quiet: bool = False,
@@ -4155,30 +4157,41 @@ class BubbleWin(QWidget):
             if self.isVisible():
                 self.hide()
             return
+        quiet = bool(quiet)
+        font_px = max(11, int((12 if quiet else 13) * s))
+        footer_px = max(11, int(11 * s))
         self.quiet = quiet                             # ночью «говорит тише»: мельче, курсивом, приглушённо
-        self.font_.setItalic(quiet)
-        self.font_.setPixelSize(max(11, int((12 if quiet else 13) * s)))
-        self.foot_font.setPixelSize(max(11, int(11 * s)))
         scr = QGuiApplication.screenAt(QPoint(int(hx), int(head_mid))) or QGuiApplication.primaryScreen()
         geo = scr.availableGeometry()
         content_limit = max(16.0, min(230.0 * s, geo.width() - 48.0 - 24.0 * s))
-        fm = QFontMetricsF(self.font_)
-        # Замеряем весь текст, включая принудительные переносы строк. horizontalAdvance
-        # их не учитывает при расчёте высоты и обрезал текст «Напомню!\n⏰ завтра…».
-        br = fm.boundingRect(QRectF(0, 0, content_limit, 10000), self.flags_, text)
-        tw = min(content_limit, max(0.0, br.width()))
-        text_h = max(fm.height(), br.height(), fm.lineSpacing() * (text.count("\n") + 1)) + 2 * s
-        fh = fw = 0.0
-        if footer:
-            ffm = QFontMetricsF(self.foot_font)
-            footer_width = ffm.horizontalAdvance(footer)
-            fb = ffm.boundingRect(QRectF(0, 0, content_limit, 10000), self.flags_, footer)
-            fh = max(ffm.height(), fb.height(), ffm.lineSpacing() * (footer.count("\n") + 1)) + 9 * s
-            fw = min(content_limit, max(footer_width if "\n" not in footer else 0.0, fb.width()))
+        # Облачко может жить 90 секунд. Замеры QFontMetricsF зависят от текста,
+        # шрифта, масштаба и DPI, но не от перемещения персонажа на экране.
+        layout_key = (text, footer, quiet, font_px, footer_px, s, content_limit,
+                      geo.width(), scr.logicalDotsPerInch(), scr.devicePixelRatio())
+        if layout_key != self._layout_cache_key:
+            self.font_.setItalic(quiet)
+            self.font_.setPixelSize(font_px)
+            self.foot_font.setPixelSize(footer_px)
+            fm = QFontMetricsF(self.font_)
+            # Замеряем весь текст, включая принудительные переносы строк.
+            br = fm.boundingRect(QRectF(0, 0, content_limit, 10000), self.flags_, text)
+            tw = min(content_limit, max(0.0, br.width()))
+            text_h = max(fm.height(), br.height(), fm.lineSpacing() * (text.count("\n") + 1)) + 2 * s
+            fh = fw = 0.0
+            if footer:
+                ffm = QFontMetricsF(self.foot_font)
+                footer_width = ffm.horizontalAdvance(footer)
+                fb = ffm.boundingRect(QRectF(0, 0, content_limit, 10000), self.flags_, footer)
+                fh = max(ffm.height(), fb.height(), ffm.lineSpacing() * (footer.count("\n") + 1)) + 9 * s
+                fw = min(content_limit, max(footer_width if "\n" not in footer else 0.0, fb.width()))
+            w = bubble_content_width(tw, fw, s, geo.width()) + 24 * s
+            h = text_h + fh + 16 * s
+            self._layout_cache_key = layout_key
+            self._layout_cache_size = (w, h, text_h)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if footer else Qt.CursorShape.ArrowCursor)
+        else:
+            w, h, text_h = self._layout_cache_size
         self.footer, self.text_h, self.accent = footer, text_h, accent
-        self.setCursor(Qt.CursorShape.PointingHandCursor if footer else Qt.CursorShape.ArrowCursor)
-        w = bubble_content_width(tw, fw, s, geo.width()) + 24 * s
-        h = text_h + fh + 16 * s
         T, m = self.TAIL * s, 4.0
         x, y, side = hx - w / 2, head_top - 6 * s - T - h, "down"
         if y < geo.top() + m:                          # сверху не помещается — сбоку от головы
