@@ -4348,10 +4348,11 @@ class BubbleWin(QWidget):
             p.drawText(QRectF(inner.left(), y + 3 * s, inner.width(), inner.bottom() - y - 3 * s),
                        self.flags_, self.footer)
 
-    def cursor_over_content(self) -> bool:
-        # Проверяем реальное положение курсора при каждом кадре: при движении
-        # облачка Qt может выдавать leaveEvent, хотя курсор остался на реплике.
-        return self.isVisible() and self.geometry().contains(QCursor.pos())
+    def cursor_over_content(self, cur: QPoint | None = None) -> bool:
+        # Внутри графического кадра используем один общий снимок курсора.
+        # В обработчиках событий и при отдельных вызовах читаем актуальную позицию.
+        return self.isVisible() and self.geometry().contains(
+            cur if cur is not None else QCursor.pos())
 
     def enterEvent(self, _e) -> None:
         self.pet.bubble_hover = True                    # навёл курсор — облачко не исчезнет, пока читаешь
@@ -5823,19 +5824,19 @@ class Pet(QWidget):
             self.active_menu = None
             self.menu_open = False
 
-    def _hover_body(self) -> bool:
-        cur = cursor_pos()
+    def _hover_body(self, cur: QPoint | None = None) -> bool:
+        cur = cur if cur is not None else cursor_pos()
         dx = (cur.x() - self.px) / self.s
         dy = (cur.y() - self.py) / self.s
         return -64 <= dx <= 64 and -195 <= dy <= -20
 
-    def _poll_ctrl_drag(self) -> None:
+    def _poll_ctrl_drag(self, cur: QPoint | None = None) -> None:
         if not IS_WIN:
             return
         user32 = ctypes.windll.user32
         left_down = bool(user32.GetAsyncKeyState(0x01) & 0x8000)
         ctrl_down = bool(user32.GetAsyncKeyState(0x11) & 0x8000)
-        cur = cursor_pos()
+        cur = cur if cur is not None else cursor_pos()
         if self._ctrl_drag_offset is not None:
             if left_down and ctrl_down:
                 dx, dy = self._ctrl_drag_offset
@@ -5850,7 +5851,7 @@ class Pet(QWidget):
                 self.airborne = True
                 self.vx = self.vy = 0.0
                 self.start('fall', 1e9)
-        elif left_down and not self._ctrl_drag_left_down and ctrl_down and self._hover_body():
+        elif left_down and not self._ctrl_drag_left_down and ctrl_down and self._hover_body(cur):
             self._ctrl_drag_offset = (self.px - cur.x(), self.py - cur.y())
             self.dragging = True
             self.airborne = False
@@ -5872,9 +5873,12 @@ class Pet(QWidget):
             if self.frame.interval() != 250:
                 self.frame.setInterval(250)
             return
-        self.bubble_hover = self.bubble_win.cursor_over_content()
-        self._poll_ctrl_drag()
-        self._hover_paused = self._hover_body()
+        # Одна выборка положения курсора на кадр; все реакции используют одно
+        # положение, включая Ctrl+ЛКМ, жесты и слежение взглядом.
+        cur = cursor_pos()
+        self.bubble_hover = self.bubble_win.cursor_over_content(cur)
+        self._poll_ctrl_drag(cur)
+        self._hover_paused = self._hover_body(cur)
         if (self._hover_paused and not self.airborne and not self.dragging
                 and self.activity in ('walk', 'chase', 'lean_go')):
             self.vx = self.vy = 0.0
@@ -5884,12 +5888,12 @@ class Pet(QWidget):
         elif self.airborne:
             self._fall(dt_)
         else:
-            self._act(dt_, now)
+            self._act(dt_, now, cur)
             if not self._hover_paused:
-                self._check_chase(now)
-                self._check_cursor_social(now)
-        self._face(now)
-        self._fade(dt_)
+                self._check_chase(now, cur)
+                self._check_cursor_social(now, cur)
+        self._face(now, cur)
+        self._fade(dt_, cur)
         self._place()
         self.update()
         self._sync_bubble(now)
@@ -5960,7 +5964,7 @@ class Pet(QWidget):
         self.swing_v += (-(self.swing - target) * 55 - self.swing_v * 4.5) * dt_
         self.swing += self.swing_v * dt_
 
-    def _act(self, dt_: float, now: float) -> None:
+    def _act(self, dt_: float, now: float, cur: QPoint | None = None) -> None:
         a = self.activity
         if a == "oops":                              # завис в воздухе, опоры уже нет
             if now - self.act_t0 >= self.act_dur:
@@ -5971,7 +5975,7 @@ class Pet(QWidget):
         if not self._stand(dt_, now):
             return
         if a in MOVING:
-            self._move(dt_, now)
+            self._move(dt_, now, cur)
             return
         if a in ("work_sit", "work_stand"):
             self._stat("lines", dt_ * 0.7)
@@ -6033,7 +6037,7 @@ class Pet(QWidget):
             self.act_dur = min(self.act_dur, now - self.act_t0 + 0.45)
         self.update()
 
-    def _move(self, dt_: float, now: float) -> None:
+    def _move(self, dt_: float, now: float, cur: QPoint | None = None) -> None:
         a = self.activity
         if (self._seat_k > 0.0 or self._needs_pickup()) and not self.airborne:
             self.moving = False                    # сидел — встанет; ноутбук не в руке — заберёт; потом пойдёт
@@ -6046,7 +6050,7 @@ class Pet(QWidget):
             return
         lo, hi = self._bounds(edges=(a == "jump_down"))
         if a == "chase":
-            cur = cursor_pos()
+            cur = cur if cur is not None else cursor_pos()
             head_y = self.py - 105 * self.s
             if abs(cur.x() - self.px) < 18 * self.s and abs(cur.y() - head_y) < 60 * self.s:
                 self.start("caught")
@@ -6101,12 +6105,12 @@ class Pet(QWidget):
         self.px += max(-step, min(step, target - self.px))
         self.walk_phase += dt_ * rate
 
-    def _check_chase(self, now: float) -> None:
+    def _check_chase(self, now: float, cur: QPoint | None = None) -> None:
         """Курсор долго крутится рядом — Николас пытается его поймать."""
         if self.activity not in ("idle", "whistle", "walk", "sit_edge") or now < self._chase_cd:
             self.cursor_near_since = None
             return
-        cur = cursor_pos()
+        cur = cur if cur is not None else cursor_pos()
         near = abs(cur.x() - self.px) < 300 * self.s and self.py - 200 * self.s < cur.y() < self.py + 10
         moved = (cur - self._last_cursor).manhattanLength() > 2
         self._last_cursor = cur
@@ -6142,8 +6146,8 @@ class Pet(QWidget):
         """Ладонь правой руки в координатах экрана; пригодно и до первого paintEvent."""
         return self._hand_on_screen(1)
 
-    def _cursor_fig(self) -> tuple[float, float]:
-        cur = cursor_pos()
+    def _cursor_fig(self, cur: QPoint | None = None) -> tuple[float, float]:
+        cur = cur if cur is not None else cursor_pos()
         return (cur.x() - self.px) / self.s, (cur.y() - self.py) / self.s
 
     def _cursor_speed(self) -> tuple[float, tuple | None]:
@@ -6156,8 +6160,8 @@ class Pet(QWidget):
             return 0.0, None
         return math.hypot(x1 - x0, y1 - y0) / (t1 - t0), (x0, y0, x1, y1)
 
-    def _check_cursor_social(self, now: float) -> None:
-        cur = cursor_pos()
+    def _check_cursor_social(self, now: float, cur: QPoint | None = None) -> None:
+        cur = cur if cur is not None else cursor_pos()
         self._cur_hist.append((now, float(cur.x()), float(cur.y())))
         if now > self._startle_cd and self.activity in STARTLE_ACTS and not self.dragging and not self.airborne:
             speed, seg = self._cursor_speed()           # курсор пронёсся у самого лица — вздрогнул
@@ -6200,7 +6204,7 @@ class Pet(QWidget):
             return
         self._hover_palm_at = None
         speed, _seg = self._cursor_speed()
-        cx, cy = self._cursor_fig()
+        cx, cy = self._cursor_fig(cur)
         far = math.hypot(cx, cy + 100) > 170
         if far and speed > 900 * s and self.probe.idle < 5 and random.random() < 0.012:
             self._cursor_social_cd = now + 240                   # курсор носится по экрану — «вон он!»
@@ -6239,11 +6243,11 @@ class Pet(QWidget):
         self._add("mood", 3)
         self._cursor_social_cd = time.monotonic() + 60
 
-    def _face(self, now: float) -> None:
+    def _face(self, now: float, cur: QPoint | None = None) -> None:
         if now > self.next_blink:
             self.blink_until = now + 0.13
             self.next_blink = now + random.uniform(2.0, 5.5)
-        cur = cursor_pos()
+        cur = cur if cur is not None else cursor_pos()
         if (cur - self._last_look_cur).manhattanLength() > 3:
             self._last_look_cur, self._cur_moved_t = cur, now
         hx, hy = self.px, self.py - 108 * self.s
@@ -7543,19 +7547,19 @@ class Pet(QWidget):
             self._frame_timings.record("paint", started_at)
 
     # ── непрозрачный или полупрозрачный режим, выбранный пользователем ────
-    def _opacity_target(self) -> float:
+    def _opacity_target(self, cur: QPoint | None = None) -> float:
         if not self.st.get("transparency_mode", False):
             return 1.0
         if self.dragging or self.menu_open or self.bubble_hover or self.press_pos is not None:
             return 1.0
-        cur = cursor_pos()
+        cur = cur if cur is not None else cursor_pos()
         s = self.s
         body = (SIT_DROP if self._seat_kind == "sit" else 0.0) * s
         near = (abs(cur.x() - self.px) < 46 * s and self.py - 150 * s + body < cur.y() < self.py + 12 * s)
         return 1.0 if near else 0.5
 
-    def _fade(self, dt_: float) -> None:
-        target = self._opacity_target()
+    def _fade(self, dt_: float, cur: QPoint | None = None) -> None:
+        target = self._opacity_target(cur)
         if self.opacity is None:
             self.opacity = target
         else:
