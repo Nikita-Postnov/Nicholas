@@ -64,6 +64,7 @@ import urllib.request
 import uuid
 from collections import deque
 from dataclasses import dataclass, replace as dc_replace
+from functools import lru_cache
 from pathlib import Path
 
 try:
@@ -2155,6 +2156,21 @@ def _matrix_glyphs() -> str:
     return _MATRIX_SAFE
 
 
+@lru_cache(maxsize=32)
+def _matrix_drop_layout(cols: int, rows: int) -> tuple[tuple[int, int, float, int, int, float], ...]:
+    """Постоянные параметры колонок. Время и текущие символы не кэшируются."""
+    drops = []
+    for c in range(cols):
+        seed = (c * 2654435761) & 0xFFFF
+        for d in (0, 1):
+            sd = (seed * (d + 3)) & 0xFFFF
+            speed = 6.0 + (sd % 10)
+            length = 6 + (sd >> 4) % 8
+            period = rows + length + (sd >> 8) % 5
+            drops.append((c, sd, speed, length, period, (sd % 97) + d * period / 2))
+    return tuple(drops)
+
+
 def _draw_matrix(p: QPainter, rect: QRectF, t: float) -> None:
     """Зелёный «цифровой дождь»: колонки зеркальных символов падают с разной скоростью,
     голова колонки светлее, хвост гаснет, символы в хвосте иногда меняются."""
@@ -2170,16 +2186,7 @@ def _draw_matrix(p: QPainter, rect: QRectF, t: float) -> None:
     f.setBold(True)
     p.setFont(f)
     rows = int(rect.height() / rh) + 1
-    drops = []
-    for c in range(cols):                             # по две «капли» в колонке, вразнобой
-        seed = (c * 2654435761) & 0xFFFF
-        for d in (0, 1):
-            sd = (seed * (d + 3)) & 0xFFFF
-            speed = 6.0 + (sd % 10)                   # строк в секунду
-            length = 6 + (sd >> 4) % 8
-            period = rows + length + (sd >> 8) % 5
-            drops.append((c, sd, speed, length, period, (sd % 97) + d * period / 2))
-    for c, seed, speed, length, period, off in drops:
+    for c, seed, speed, length, period, off in _matrix_drop_layout(cols, rows):
         head = (t * speed + off) % period
         x = rect.left() + c * cw + cw / 2
         for k in range(length):
@@ -2399,8 +2406,11 @@ def _draw_arms(p: QPainter, pose: Pose, hands_only: bool = False, only: int | No
 
 
 def _draw_fx(p: QPainter, pose: Pose) -> None:
+    # Создаём шрифт только для текстовых эффектов. Пыль при приземлении
+    # (pose.puff) рисуется независимо от pose.fx и не должна пропадать.
     t = pose.t
-    f = QFont("Segoe UI")
+    f = (QFont("Segoe UI") if any(kind in ("zzz", "notes", "bang", "knock")
+                                 for kind in pose.fx) else None)
     for kind in pose.fx:
         if kind == "zzz":
             for k in range(3):
