@@ -2406,11 +2406,11 @@ def _draw_arms(p: QPainter, pose: Pose, hands_only: bool = False, only: int | No
 
 
 def _draw_fx(p: QPainter, pose: Pose) -> None:
-    # Большинство кадров без спецэффектов: не создаём QFont для пустого набора.
-    if not pose.fx:
-        return
+    # Создаём шрифт только для текстовых эффектов. Пыль при приземлении
+    # (pose.puff) рисуется независимо от pose.fx и не должна пропадать.
     t = pose.t
-    f = QFont("Segoe UI")
+    f = (QFont("Segoe UI") if any(kind in ("zzz", "notes", "bang", "knock")
+                                 for kind in pose.fx) else None)
     for kind in pose.fx:
         if kind == "zzz":
             for k in range(3):
