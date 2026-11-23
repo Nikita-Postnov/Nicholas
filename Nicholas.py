@@ -4842,7 +4842,10 @@ class Pet(QWidget):
                          | Qt.WindowType.NoDropShadowWindowHint
                          | (Qt.WindowType.WindowTransparentForInput if state.get("click_through", True) else Qt.WindowType(0)))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(state.get("click_through", True)))
+        # Прозрачность для ввода задаётся флагом WindowTransparentForInput у окна персонажа.
+        # WA_TransparentForMouseEvents отключает события также у дочернего BubbleWin,
+        # поэтому при «Пропускать клики» ЛКМ по облачку перестаёт работать.
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)                      # брось на него текст — запишет в NPCore
         self._drag_text_t = 0.0
@@ -14484,7 +14487,9 @@ class NicholasApp(QObject):
             flags |= Qt.WindowType.WindowTransparentForInput
         pet.setWindowFlags(flags)
         pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
-        pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, enabled)
+        # Не делаем Qt-дерево прозрачным для мыши: облачко — интерактивное дочернее окно.
+        # Сам персонаж пропускает ввод через WindowTransparentForInput и WS_EX_TRANSPARENT.
+        pet.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         if not enabled:
             pet.setWindowFlag(Qt.WindowType.WindowTransparentForInput, False)
         if was_visible:

@@ -232,5 +232,43 @@ class ReminderLeftClickTests(unittest.TestCase):
         self.assertEqual(obj.items, {})
 
 
+    def test_reminder_bubble_receives_left_click_and_ignores_right_click(self):
+        # Проверяем путь от Qt mousePressEvent до обработчика Пет при событии мыши.
+        on_click = method("BubbleWin", "mousePressEvent", {
+            "Qt": types.SimpleNamespace(MouseButton=types.SimpleNamespace(LeftButton=1)),
+        })
+        pet = types.SimpleNamespace(bubble_hover=True, bubble_clicked=Mock())
+        bubble = types.SimpleNamespace(pet=pet, hide=Mock())
+        on_click(bubble, types.SimpleNamespace(button=lambda: 1))
+        pet.bubble_clicked.assert_called_once_with(True)
+        bubble.hide.assert_called_once()
+
+        pet.bubble_clicked.reset_mock()
+        on_click(bubble, types.SimpleNamespace(button=lambda: 2))
+        pet.bubble_clicked.assert_called_once_with(False)
+
+    def test_pass_through_does_not_silence_bubble_child(self):
+        # WA_TransparentForMouseEvents на Pet заглушает и BubbleWin по правилам Qt.
+        # Прозрачность самого персонажа обеспечивают WindowTransparentForInput/Win32.
+        for cls_name, fn_name in (("Pet", "__init__"),
+                                  ("NicholasApp", "_apply_click_through")):
+            cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
+                       and n.name == cls_name)
+            fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
+                      and n.name == fn_name)
+            calls = [
+                n for n in ast.walk(fn)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "setAttribute"
+                and len(n.args) == 2
+                and ast.unparse(n.args[0]) == "Qt.WidgetAttribute.WA_TransparentForMouseEvents"
+            ]
+            self.assertEqual(len(calls), 1, f"{cls_name}.{fn_name}")
+            self.assertIsInstance(calls[0].args[1], ast.Constant)
+            self.assertIs(calls[0].args[1].value, False)
+            self.assertIn("WindowTransparentForInput", ast.unparse(fn))
+
+
 if __name__ == "__main__":
     unittest.main()
