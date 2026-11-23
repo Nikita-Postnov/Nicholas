@@ -72,9 +72,36 @@ class VectorStaticWorkTests(TestCase):
         count = Mock(side_effect=AssertionError("QFont must not be constructed"))
         effect = function("_draw_fx", {"QFont": count})
         painter = Mock()
-        effect(painter, SimpleNamespace(fx=(), t=123.0))
+        effect(painter, SimpleNamespace(fx=(), puff=-1.0, t=123.0))
         count.assert_not_called()
         painter.assert_not_called()
+
+    def test_landing_dust_draws_even_without_text_effects(self):
+        qfont = Mock(side_effect=AssertionError("dust must not allocate QFont"))
+        effect = function("_draw_fx", {
+            "QFont": qfont,
+            "QPointF": lambda x, y: (x, y),
+            "Qt": SimpleNamespace(PenStyle=SimpleNamespace(NoPen="no-pen")),
+            "_c": Mock(return_value=object()),
+        })
+        painter = Mock()
+        effect(painter, SimpleNamespace(fx=(), puff=0.35, t=1.0))
+        qfont.assert_not_called()
+        self.assertEqual(painter.drawEllipse.call_count, 6)
+        self.assertEqual(painter.setPen.call_count, 6)
+
+    def test_nontext_effect_does_not_allocate_font(self):
+        qfont = Mock(side_effect=AssertionError("speed lines must not allocate QFont"))
+        effect = function("_draw_fx", {
+            "QFont": qfont,
+            "QPointF": lambda x, y: (x, y),
+            "_c": Mock(return_value=object()),
+            "_pen": Mock(return_value=object()),
+        })
+        painter = Mock()
+        effect(painter, SimpleNamespace(fx=("speed",), puff=-1.0, t=1.0))
+        qfont.assert_not_called()
+        self.assertEqual(painter.drawLine.call_count, 4)
 
     def test_nonempty_effect_still_constructs_font_and_renders(self):
         font = Mock()
@@ -84,7 +111,7 @@ class VectorStaticWorkTests(TestCase):
                                        "QPointF": lambda x, y: (x, y),
                                        "math": __import__("math")})
         painter = Mock()
-        effect(painter, SimpleNamespace(fx=("zzz",), t=0.0))
+        effect(painter, SimpleNamespace(fx=("zzz",), puff=-1.0, t=0.0))
         qfont.assert_called_once_with("Segoe UI")
         self.assertEqual(painter.drawText.call_count, 3)
         self.assertEqual(font.setPixelSize.call_count, 3)
