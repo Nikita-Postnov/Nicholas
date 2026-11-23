@@ -98,7 +98,10 @@ class SharedCursorFrameTests(unittest.TestCase):
         pet._check_chase.assert_called_once_with(10.0, point)
         pet._check_cursor_social.assert_called_once_with(10.0, point)
         pet._face.assert_called_once_with(10.0, point)
-        pet._fade.assert_called_once_with(0.02, point)
+        pet._fade.assert_called_once()
+        fade_dt, fade_cursor = pet._fade.call_args.args
+        self.assertAlmostEqual(fade_dt, dt_value)
+        self.assertIs(fade_cursor, point)
         pet._sync_bubble.assert_called_once_with(10.0)
         pet.update.assert_called_once()
         pet.frame.setInterval.assert_called_once_with(66)
