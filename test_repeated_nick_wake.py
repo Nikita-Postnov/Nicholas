@@ -48,6 +48,15 @@ class RepeatedNickTests(unittest.TestCase):
         self.assertFalse(NS["verified_nicholas_wake"](
             "ник ник открой калькулятор", fake, min_confidence=0.90))
 
+    def test_repeated_nick_cannot_fallback_to_single_high_confidence_name(self):
+        phrase = "Ник, Ник, открой калькулятор"
+        for data in (words(first=0.99, second=0.20), words(first=0.99, action=0.89),
+                     words(first=0.99, action=1.1), words(first=1.1),
+                     words(first=0.99, action=float("nan"))):
+            with self.subTest(data=data):
+                self.assertFalse(NS["verified_nicholas_wake"](phrase, data))
+        self.assertTrue(NS["verified_nicholas_wake"](phrase, words(first=0.99, action=0.90)))
+
     def test_single_nick_remains_strict(self):
         single = [{"word": "ник", "conf": 0.91, "start": 0, "end": 0.30},
                   {"word": "открой", "conf": 0.95, "start": 0.38, "end": 0.8}]

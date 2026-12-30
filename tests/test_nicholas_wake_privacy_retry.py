@@ -121,6 +121,7 @@ class FakeApp:
         self._quitting = False
         self.pet = Mock()
         self._wake_gesture_early = False
+        self._voice_feedback = Mock()
 
 
 class TestWakeErrorRecovery(unittest.TestCase):

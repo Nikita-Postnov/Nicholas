@@ -56,7 +56,9 @@ class DummyDialog:
         self.transcript = DummyControl()
         self.edit = DummyControl()
         self.send = DummyControl()
-        self.app = types.SimpleNamespace(rem=types.SimpleNamespace(connected=True))
+        self.app = types.SimpleNamespace(rem=types.SimpleNamespace(connected=True),
+                                         state={}, wake=types.SimpleNamespace(),
+                                         _voice_feedback=lambda *args, **kwargs: None)
         self.executions = []
         self.chats = []
 

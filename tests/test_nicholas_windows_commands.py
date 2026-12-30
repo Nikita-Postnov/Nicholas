@@ -57,6 +57,7 @@ class FakeDialog:
         self.microphone = Mock()
         self.hide = Mock()
         self.resumes = 0
+        self._handle_choice_voice_command = Mock(return_value=False)
 
     def _resume_voice(self):
         self.resumes += 1
@@ -181,6 +182,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         ns = dict(self.ns)
         ns.update({"QMessageBox": FakeBox, "russian_question": FakeBox.question,
                    "execute_windows_pc_command": executor,
+                   "parse_nicholas_web_search": lambda text: None,
                    "subprocess": __import__("subprocess")})
         FakeBox.answer = confirm
         FakeBox.calls = []
@@ -200,7 +202,8 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         self.assertTrue(handler(dlg, "Николас, выключи комп", is_voice=True))
         executor.assert_not_called()
         self.assertFalse(dlg._voice_action)
-        self.assertEqual(FakeBox.calls[0][-1], FakeBox.StandardButton.No)
+        self.assertEqual(FakeBox.calls[0][-1], FakeBox.StandardButton.Yes)
+        # Default Yes is intentional; explicit No must still cancel safely.
         self.assertIn("отменена", dlg.status.values[-1])
         self.assertEqual(dlg.resumes, 1)
 
@@ -240,7 +243,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         ns["execute_named_window_action"] = lambda action, target, entries, on_verified=None: None
         ns["close_visible_window_command"] = lambda phrase, entries, on_verified=None: None
         ns["focus_visible_window_command"] = lambda phrase, entries: None
-        for name in ("remaining_nicholas_command",):
+        for name in ("remaining_nicholas_command", "nicholas_voice_session_goodbye"):
             node = FUNCTIONS[name]
             exec(compile(ast.fix_missing_locations(ast.Module(
                 body=[node], type_ignores=[])), "<wake-command>", "exec"), ns)
@@ -261,7 +264,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         app = SimpleNamespace(
             _quitting=False, state={"wake_by_name": True}, wake=wake,
             rem=SimpleNamespace(connected=False), _npcore_chat=dialog,
-            open_npcore_chat=Mock(), companion=companion,
+            open_npcore_chat=Mock(), companion=companion, _voice_feedback=Mock(),
         )
         self._load_wake_method()(app, b"", "Николас, выключи ПК")
         app.open_npcore_chat.assert_called_once_with()
@@ -280,7 +283,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         app = SimpleNamespace(
             _quitting=False, state={"wake_by_name": True}, wake=Mock(),
             rem=SimpleNamespace(connected=True), _npcore_chat=dialog,
-            open_npcore_chat=Mock(), companion=companion,
+            open_npcore_chat=Mock(), companion=companion, _voice_feedback=Mock(),
         )
         self._load_wake_method()(app, b"audio-after-name", "Николас, какие планы на сегодня")
         dialog._handle_pc_command.assert_called_once_with(
@@ -296,7 +299,7 @@ class WindowsVoiceCommandTests(unittest.TestCase):
         app = SimpleNamespace(
             _quitting=False, state={"wake_by_name": True}, wake=Mock(),
             rem=SimpleNamespace(connected=True), _npcore_chat=dialog,
-            open_npcore_chat=Mock(), companion=companion,
+            open_npcore_chat=Mock(), companion=companion, _voice_feedback=Mock(),
         )
         self._load_wake_method()(app, b"", "Николас, какие планы на сегодня")
         companion.voice.assert_not_called()

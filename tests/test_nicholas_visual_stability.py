@@ -78,9 +78,18 @@ class NicholasVisualBaselineTests(unittest.TestCase):
     def test_bubble_setup_and_paint_are_unchanged(self):
         baseline_init = method(self.stable, "BubbleWin", "__init__")
         current_init = method(self.current, "BubbleWin", "__init__")
+        # Approved window-layer tracking and layout-cache fields are new. No other
+        # change to the original visual initialization is allowed.
+        expected_additions = {"self._last_layer_check_at = 0.0",
+                              "self._layout_cache_key = None", "self._layout_cache_size = None"}
+        additions = [node for node in current_init.body[1:]
+                     if ast.unparse(node) in expected_additions]
+        self.assertEqual({ast.unparse(node) for node in additions}, expected_additions)
+        self.assertEqual(len(additions), len(expected_additions))
         self.assertEqual(
             ast.dump(ast.Module(body=baseline_init.body[1:], type_ignores=[]), include_attributes=False),
-            ast.dump(ast.Module(body=current_init.body[1:], type_ignores=[]), include_attributes=False),
+            ast.dump(ast.Module(body=[node for node in current_init.body[1:] if node not in additions],
+                                type_ignores=[]), include_attributes=False),
         )
         window_flags = ast.unparse(current_init.body[0])
         for required in ("FramelessWindowHint", "Tool", "WindowDoesNotAcceptFocus",

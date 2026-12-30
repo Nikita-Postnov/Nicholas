@@ -42,6 +42,7 @@ class Dialog:
         self._voice_auto = False
         self._voice_request = False
         self._voice_action = False
+        self._chat_voice_feedback_pending = False
         self._task_focus = None
         self._record_pending = None
         self.history = []
@@ -51,7 +52,8 @@ class Dialog:
         self.status = Mock()
         self.microphone = Mock()
         self.app = SimpleNamespace(rem=SimpleNamespace(quick=Mock(return_value=True),
-                                                         connected=True))
+                                                         connected=True), state={},
+                                   wake=SimpleNamespace(), _voice_feedback=Mock())
         self._resume_voice = Mock()
         self._handle_pc_command = Mock(return_value=False)
         self._is_voice_transcription_artifact = Mock(return_value=False)

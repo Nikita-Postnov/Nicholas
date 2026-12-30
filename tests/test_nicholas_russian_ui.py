@@ -61,6 +61,9 @@ class FakeMessageBox:
 
             def setText(self, text):
                 self.owner.labels[self.key] = text
+
+            def setFocus(self):
+                self.owner.focus = self.key
         return Button(self, key)
 
     def exec(self):
@@ -144,6 +147,7 @@ class RussianUiTests(unittest.TestCase):
         self.assertEqual(NS["russian_question"](None, "Голос", "Включить?",
                                                   yes | no, yes), yes)
         self.assertEqual(FakeMessageBox.instances[-1].default, yes)
+        self.assertEqual(FakeMessageBox.instances[-1].focus, yes)
         self.assertEqual(FakeMessageBox.instances[-1].escape, no)
 
     def test_every_notice_type_has_russian_ok_button(self):

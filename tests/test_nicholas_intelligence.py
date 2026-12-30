@@ -94,7 +94,8 @@ class ContextualWindowsTests(unittest.TestCase):
                                          is_voice=True, action_override=action))
                 self.assertIn("отменена", str(d.status.setText.call_args))
         self.assertEqual(len(Confirm.prompts), 2)
-        self.assertTrue(all(p[-1] == Confirm.StandardButton.No for p in Confirm.prompts[-2:]))
+        self.assertTrue(all(p[-1] == Confirm.StandardButton.Yes for p in Confirm.prompts[-2:]))
+        # Explicit No above still cancels model-generated commands.
 
     def test_only_allowlisted_model_actions_dispatch(self):
         function = executable(
