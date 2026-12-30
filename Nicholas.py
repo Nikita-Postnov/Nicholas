@@ -350,14 +350,14 @@ def clear_nicholas_github_token() -> None:
         pass
 
 
-def fetch_nicholas_update_via_github(token: str) -> bytes:
-    """Только фиксированный приватный репозиторий; токен отправляется исключительно GitHub."""
-    if not isinstance(token, str) or not token.strip() or "\n" in token or "\r" in token:
+def fetch_nicholas_update_via_github(token: str = "") -> bytes:
+    """Только фиксированный репозиторий; токен при необходимости отправляется GitHub."""
+    if not isinstance(token, str) or "\n" in token or "\r" in token:
         raise ValueError("Некорректный токен GitHub")
     request = urllib.request.Request(
         NICHOLAS_GITHUB_RELEASE_URL,
         headers={
-            "Authorization": "Bearer " + token.strip(),
+            **({"Authorization": "Bearer " + token.strip()} if token.strip() else {}),
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "NPCore-Nicholas-Updater",
@@ -369,7 +369,7 @@ def fetch_nicholas_update_via_github(token: str) -> bytes:
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403, 404):
             raise PermissionError(
-                "GitHub не разрешил чтение приватного Nicholas. "
+                "GitHub не разрешил чтение Nicholas. "
                 "Нужен fine-grained токен с Contents: Read для Nikita-Postnov/Nicholas."
             ) from exc
         raise RuntimeError(f"GitHub вернул HTTP {exc.code}") from exc
@@ -9139,7 +9139,8 @@ def nicholas_repeated_nick_verified(phrase: str, words) -> bool:
     first, second, action = recognized
     if first[0] != "ник" or second[0] != "ник":
         return False
-    if first[1] < 0.85 or second[1] < 0.85:
+    if not (0.85 <= first[1] <= 1.0 and 0.85 <= second[1] <= 1.0
+            and 0.90 <= action[1] <= 1.0):
         return False
     if not (0.14 <= first[3] - first[2] <= 1.8
             and 0.14 <= second[3] - second[2] <= 1.8
@@ -9154,8 +9155,9 @@ def nicholas_repeated_nick_verified(phrase: str, words) -> bool:
 def verified_nicholas_wake(phrase: str, words, *, min_confidence: float = 0.86) -> bool:
     if not contains_nicholas_wake(phrase) or not isinstance(words, list):
         return False
-    if nicholas_repeated_nick_verified(phrase, words):
-        return True
+    tokens = re.findall(r"[а-яёa-z0-9]+", phrase.casefold().replace("ё", "е"))
+    if tokens[:2] == ["ник", "ник"]:
+        return nicholas_repeated_nick_verified(phrase, words)
     match = re.match(
         r"^(?:(?:эй|слушай)\s*[,!:;.\-—]*\s*)?(николас|ник)(?!\w)",
         phrase.casefold().replace("ё", "е").strip(),
@@ -10539,7 +10541,7 @@ def requested_window_close_target(text: str) -> str | None:
     if (not 2 <= len(name) <= 65 or
             re.search(r"\b(?:и|затем|потом)\s+(?:открой|запусти|сверни|закрой|переключи)\b", name) or
             re.search(
-                r"\b(?:задач\w*|напоминани\w*|списк\w*|запис\w*|"
+                r"\b(?:задач\w*|напоминани\w*|спис(?:ок|к\w*)|запис\w*|"
                 r"вкладк\w*|все|всех|всё|всё подряд|процесс\w*|служб\w*)\b",
                 name,
             )):
@@ -14348,18 +14350,21 @@ class NicholasApp(QObject):
                     content = fetch_nicholas_update_via_npcore()
                     source_label = "NPCore → GitHub (main)"
                 except Exception as npcore_exc:
-                    token = load_nicholas_github_token()
-                    if not token:
-                        self.github_update_checked.emit(
-                            None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
-                        return
                     try:
-                        content = fetch_nicholas_update_via_github(token)
-                    except PermissionError as exc:
-                        clear_nicholas_github_token()
-                        self.github_update_checked.emit(
-                            None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
-                        return
+                        content = fetch_nicholas_update_via_github()
+                    except PermissionError:
+                        token = load_nicholas_github_token()
+                        if not token:
+                            self.github_update_checked.emit(
+                                None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
+                            return
+                        try:
+                            content = fetch_nicholas_update_via_github(token)
+                        except PermissionError:
+                            clear_nicholas_github_token()
+                            self.github_update_checked.emit(
+                                None, "GITHUB_TOKEN_REQUIRED:" + str(npcore_exc))
+                            return
             self._nicholas_update_source = source_label
             self.github_update_checked.emit(content, "")
         except Exception as exc:
@@ -14372,14 +14377,14 @@ class NicholasApp(QObject):
             if not ask_russian_confirmation(
                 None, "Обновление Николаса",
                 reason + "\n\nСервер NPCore недоступен. "
-                "Попробовать прямое обновление приватного Nicholas с GitHub?\n"
+                "GitHub запросил авторизацию. Ввести токен для прямого обновления?\n"
                 "Потребуется токен с доступом Contents: Read только к Nicholas.",
             ):
                 return
             dialog = QInputDialog()
             dialog.setWindowTitle("Николас · доступ к GitHub")
             dialog.setLabelText(
-                "Токен GitHub для приватного Nikita-Postnov/Nicholas:\n"
+                "Токен GitHub для Nikita-Postnov/Nicholas:\n"
                 "После успешной проверки он сохранится зашифрованным для текущего пользователя Windows.")
             dialog.setTextEchoMode(QLineEdit.EchoMode.Password)
             dialog.setOkButtonText("ОК")

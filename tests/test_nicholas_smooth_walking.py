@@ -14,7 +14,7 @@ def isolated_function(name, class_name=None):
         cls = next(n for n in nodes if isinstance(n, ast.ClassDef) and n.name == class_name)
         nodes = cls.body
     fn = next(n for n in nodes if isinstance(n, ast.FunctionDef) and n.name == name)
-    namespace = {}
+    namespace = {"QPoint": object}
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "Nicholas.py", "exec"), namespace)
     return namespace[name]
 

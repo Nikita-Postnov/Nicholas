@@ -24,7 +24,9 @@ jobs:
         run: python -m py_compile Nicholas.py
       - name: Test chat, tasks and GitHub updater
         run: python -m unittest discover -s tests -p "test_nicholas_*.py" -v
-      - name: Test private GitHub fallback for Nicholas updates
+      - name: Test named window close commands and record-name exclusions
+        run: python -m unittest -v tests.test_named_window_close
+      - name: Test public and private GitHub fallback for Nicholas updates
         run: python -m unittest -v tests.test_nicholas_github_fallback
       - name: Test closing together with Choice
         run: python -m unittest -v test_close_with_choice.py

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 import urllib.error
 import urllib.request
 
@@ -69,6 +69,11 @@ class GitHubFallbackTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer secret-test-token")
         self.assertEqual(timeout, 25)
 
+    def test_public_repo_request_without_token(self):
+        fetch, requests, blob = github_context(None)
+        self.assertEqual(fetch(), blob)
+        self.assertIsNone(requests[0][0].get_header("Authorization"))
+
     def test_tampered_content_rejected(self):
         fetch, _, _ = github_context({"sha": "0" * 40})
         with self.assertRaisesRegex(RuntimeError, "контрольная сумма"):
@@ -93,7 +98,7 @@ class GitHubFallbackTests(unittest.TestCase):
         token.return_value = "from-windows"
         ns = {
             "fetch_nicholas_update_via_npcore": Mock(side_effect=RuntimeError("NPCore offline")),
-            "fetch_nicholas_update_via_github": Mock(return_value=b"new code"),
+            "fetch_nicholas_update_via_github": Mock(side_effect=[PermissionError(), b"new code"]),
             "load_nicholas_github_token": token,
             "save_nicholas_github_token": Mock(),
             "clear_nicholas_github_token": Mock(),
@@ -106,7 +111,7 @@ class GitHubFallbackTests(unittest.TestCase):
         ns["_github_update_worker"](obj)
         self.assertEqual(emissions, [(b"new code", "")])
         self.assertEqual(obj._nicholas_update_source, "GitHub (прямое подключение, main)")
-        ns["fetch_nicholas_update_via_github"].assert_called_once_with("from-windows")
+        self.assertEqual(ns["fetch_nicholas_update_via_github"].call_args_list, [call(), call("from-windows")])
         ns["save_nicholas_github_token"].assert_not_called()
 
     def test_worker_identifies_npcore_release_source(self):
@@ -122,9 +127,26 @@ class GitHubFallbackTests(unittest.TestCase):
         self.assertEqual(emissions, [(b"new code", "")])
         self.assertEqual(obj._nicholas_update_source, "NPCore → GitHub (main)")
 
+    def test_worker_public_fallback_without_token(self):
+        emissions = []
+        ns = {
+            "fetch_nicholas_update_via_npcore": Mock(side_effect=RuntimeError("NPCore offline")),
+            "fetch_nicholas_update_via_github": Mock(return_value=b"new code"),
+            "load_nicholas_github_token": Mock(return_value=""),
+        }
+        exec(compile(ast.Module(body=[APP_FUNCS["_github_update_worker"]],
+                                type_ignores=[]), "<worker>", "exec"), ns)
+        obj = SimpleNamespace(github_update_checked=SimpleNamespace(
+            emit=lambda *args: emissions.append(args)))
+        ns["_github_update_worker"](obj)
+        self.assertEqual(emissions, [(b"new code", "")])
+        ns["fetch_nicholas_update_via_github"].assert_called_once_with()
+        ns["load_nicholas_github_token"].assert_not_called()
+
     def test_worker_prompts_on_missing_token(self):
         emissions = []
         ns = {
+            "fetch_nicholas_update_via_github": Mock(side_effect=PermissionError()),
             "fetch_nicholas_update_via_npcore": Mock(side_effect=RuntimeError("NPCore offline")),
             "load_nicholas_github_token": Mock(return_value=""),
         }
